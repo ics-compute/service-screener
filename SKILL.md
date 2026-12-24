@@ -36,8 +36,7 @@ scripts/setup.sh, scripts/setup.ps1 one-time dependency setup — run before Ste
 
 ## Step 0 — Confirm credentials and scope before running anything
 
-This tool makes real read API calls (and briefly creates/deletes an empty CloudFormation marker
-stack `ssv2-xxxxxxxxxxxx` for audit-trail purposes) against a live AWS account. Before running:
+This tool makes read-only AWS API calls and does not create or delete AWS resources. Before running:
 
 - Confirm which AWS profile/credentials to use (`aws sts get-caller-identity --profile <p>` is a
   cheap way to confirm the account/identity before scanning it). Never guess an account.
@@ -46,9 +45,8 @@ stack `ssv2-xxxxxxxxxxxx` for audit-trail purposes) against a live AWS account. 
   45-service set including the newer additions (accessanalyzer, appsync, athena, cloudformation,
   emr, inspector, securityhub, etc. — see `info.json` for the full per-service rule counts).
 - This needs read-only permissions across whatever services are scanned, plus
-  `cloudformation:CreateStack`/`DeleteStack` for the marker stack, plus `AWSCloudShellFullAccess`
-  if the user runs it from CloudShell instead of locally. Cross-account scans additionally need
-  `iam:SetSecurityTokenServicePreferences` and a deployed assume-role (see Step 3).
+  `AWSCloudShellFullAccess` (if running from CloudShell). Cross-account scans additionally need
+  a deployed assume-role with the required read permissions (see Step 3).
 - The generated report **must stay local and must never be hosted somewhere internet-accessible**
   — it contains real resource IDs and configuration detail for the account. Don't upload it
   anywhere the user hasn't explicitly asked for.

@@ -37,8 +37,12 @@ class WAFS(Framework):
         if waTools.preCheck(tmpParams):
             self.WATools = waTools
             self.WATools.init(tmpParams)
-            self.WATools.createReportIfNotExists()
-            self.WATools.listAnswers()
+            if self.WATools.createReportIfNotExists():
+                self.WATools.listAnswers()
+            else:
+                # Do not provision or mutate Well-Architected workloads; the
+                # integration is available only for workloads that already exist.
+                pass
             # print(self.WATools.answerSets)
 
 

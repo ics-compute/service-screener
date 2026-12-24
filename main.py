@@ -18,7 +18,6 @@ import boto3
 
 from utils.Config import Config
 from utils.ArguParser import ArguParser
-from utils.CfnTrail import CfnTrail
 from utils.CrossAccountsValidator import CrossAccountsValidator
 from utils.SuppressionsManager import SuppressionsManager
 from utils.Tools import _info, _warn
@@ -292,7 +291,6 @@ for file in os.listdir(_C.ADMINLTE_DIR):
         shutil.rmtree(_C.ADMINLTE_DIR + '/' + file)
 
 acctLoop = 0
-CfnTrailObj = CfnTrail()
 
 for acctId, cred in rolesCred.items():
     acctLoop = acctLoop + 1
@@ -394,27 +392,6 @@ for acctId, cred in rolesCred.items():
 
     oo = Config.get('_AWS_OPTIONS')
 
-    ## Added mpeid to CFStack
-    mpeid = None
-    otherParams = _cli_options.get('others', None)
-    if otherParams is not None:
-        try:
-            oparams = json.loads(otherParams)
-            mpeInfo = oparams.get('mpe', None)
-            if mpeInfo is not None:
-                mpeid = mpeInfo.get('id', None)
-        except json.JSONDecodeError as e:
-            print("Unable to read --others parameters, invalid JSON format provided")
-            print(f"Error decoding JSON: {e}")
-            exit()
-
-    if testmode == False:
-        cfnAdditionalStr = None
-        if mpeid is not None:
-            cfnAdditionalStr = " --mpeid:{}".format(mpeid)
-        CfnTrailObj.boto3init(cfnAdditionalStr)
-        CfnTrailObj.createStack()
-
     overallTimeStart = time.time()
     # os.chdir('__fork')
     directory = '__fork'
@@ -453,9 +430,6 @@ for acctId, cred in rolesCred.items():
         pool = Pool(processes=int(workerCounts))
         pool.starmap(Screener.scanByService, input_ranges)
         pool.close()
-
-    # if testmode == False:
-        # CfnTrailObj.deleteStack()
 
     # Initialize CustomPage for cost optimization and other custom features
     customPage = CustomPage()

@@ -8,7 +8,7 @@ An open source guidance tool for AWS environments. Click [here](https://d3si63ni
 
 Service Screener runs automated checks on AWS environments and provides recommendations based on AWS and community best practices. Use it to improve Security, Reliability, Operational Excellence, Performance Efficiency, and Cost Optimisation at the service level — complementing the [AWS Well-Architected Tool](https://aws.amazon.com/well-architected-tool/).
 
-It makes read-only API calls (`describe`, `get`, `list`) plus briefly creates and auto-deletes an empty CloudFormation marker stack (`ssv2-xxxxxxxxxxxx`) for audit purposes.
+It makes read-only AWS API calls (`describe`, `get`, `list`) and does not create or delete AWS resources.
 
 ---
 
@@ -189,14 +189,9 @@ python3 main.py --regions ap-southeast-1 --profile myprofile
 
 1. Review the [DISCLAIMER](./docs/DISCLAIMER.md) before proceeding.
 2. An existing AWS account.
-3. An IAM user/role with sufficient read permissions ([ReadOnlyAccess](https://docs.aws.amazon.com/aws-managed-policy/latest/reference/ReadOnlyAccess.html)) plus:
-   - `cloudformation:CreateStack` / `cloudformation:DeleteStack` (for the audit marker stack)
+3. An IAM user/role with sufficient read permissions ([ReadOnlyAccess](https://docs.aws.amazon.com/aws-managed-policy/latest/reference/ReadOnlyAccess.html)). The screener does not create or delete CloudFormation stacks.
    - `AWSCloudShellFullAccess` (if running from CloudShell)
-4. For cross-account scans: `iam:SetSecurityTokenServicePreferences` plus a deployed assume-role.
-
-### Why CloudFormation permissions are required
-
-Service Screener creates a temporary, empty CloudFormation stack per run (`ssv2-xxxxxxxxxxxx`) for audit and compliance purposes. It contains no resources, incurs no cost, and is automatically deleted when the scan completes. The stack remains visible under "Deleted" stacks for audit trail purposes.
+4. For cross-account scans: a deployed assume-role with the required read permissions.
 
 ---
 
