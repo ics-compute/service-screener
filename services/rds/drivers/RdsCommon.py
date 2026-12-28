@@ -295,7 +295,7 @@ class RdsCommon(Evaluator):
             return
 
         flag = -1 if self.db['PubliclyAccessible'] == True else 1
-        self.results['PubliclyAccessible'] = [flag, 'Off' if flag == -1 else 'On']
+        self.results['PubliclyAccessible'] = [flag, 'On' if flag == -1 else 'Off']
 
     def _checkSubnet3Az(self):
         if self.isCluster == False:

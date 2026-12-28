@@ -1,8 +1,8 @@
 {
 	"eksClusterVersionEol": {
 		"category": "S",
-		"^description": "EKS version end of life: {$COUNT} of your clusters are close to end of life. Please proceed to upgrade your cluster.",
-		"shortDesc": "EKS cluster version end of life",
+		"^description": "EKS version out of standard support: {$COUNT} of your clusters run a Kubernetes version that is in extended support or no longer supported. Please upgrade.",
+		"shortDesc": "EKS version out of standard support",
 		"criticality": "H",
 		"downtime": 1,
 		"slowness": 0,
@@ -10,7 +10,8 @@
 		"needFullTest": 1,
 		"ref": [
 			"[EKS Kubernetes Release Calendar]<https://docs.aws.amazon.com/eks/latest/userguide/kubernetes-versions.html#kubernetes-release-calendar>",
-			"[EKS Version Update]<https://docs.aws.amazon.com/eks/latest/userguide/update-cluster.html>"
+			"[EKS Version Update]<https://docs.aws.amazon.com/eks/latest/userguide/update-cluster.html>",
+			"[Security Hub EKS.2]<https://docs.aws.amazon.com/securityhub/latest/userguide/eks-controls.html#eks-2>"
 		],
 		"remediation": null,
 		"remediation_risk": null,

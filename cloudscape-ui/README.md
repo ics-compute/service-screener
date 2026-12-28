@@ -374,9 +374,6 @@ All browsers support the `file://` protocol for local HTML files.
 
 ## Testing
 
-### Manual Testing
-See [BROWSER_TESTING_GUIDE.md](./BROWSER_TESTING_GUIDE.md) for comprehensive testing checklist.
-
 ### Quick Verification
 ```javascript
 // Open browser console (F12) and run:
@@ -422,7 +419,6 @@ Same as Service Screener main project.
 ## Support
 
 For issues or questions:
-1. Check [BROWSER_TESTING_GUIDE.md](./BROWSER_TESTING_GUIDE.md)
-2. Check browser console for errors
-3. Review this README
-4. Open an issue in the main repository
+1. Check browser console for errors
+2. Review this README
+3. Open an issue in the main repository

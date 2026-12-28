@@ -26,52 +26,36 @@ class S3(Service):
         self.s3Control = ssBoto.client('s3control', config=self.bConfig)
         self.macieV2Client = ssBoto.client('macie2', config=self.bConfig)
         
-        # buckets = Config.get('s3::buckets', [])
-    
     def getResources(self):
-        buckets = Config.get('s3::buckets', {})
-        unableToListBucket = Config.get('s3::bucketUnableToList', False)
-        if not buckets and not unableToListBucket:
-            try:
-                buckets = {}
-                results = self.s3Client.list_buckets()
-                
-                arr = results.get('Buckets')
-                while results.get('Maker') is not None:
-                    results = self.s3Client.list_buckets(
-                        Maker = results.get('Maker')
-                    )    
-                    arr = arr + results.get('Buckets')
-                
-                # Sequential bucket location fetching (tool already uses multiprocessing)
-                for bucket in arr:
-                    try:
-                        loc = self.s3Client.get_bucket_location(Bucket=bucket['Name'])
-                        reg = loc.get('LocationConstraint') or 'us-east-1'
-                        
-                        if reg not in buckets:
-                            buckets[reg] = []
-                        buckets[reg].append(bucket)
-                    except Exception as e:
-                        print(f"Error getting location for {bucket['Name']}: {e}")
-                        # Default to us-east-1 on error
-                        if 'us-east-1' not in buckets:
-                            buckets['us-east-1'] = []
-                        buckets['us-east-1'].append(bucket)
-                
-            except botocore.exceptions.ClientError as e:
-                Config.set('s3::bucketUnableToList', True)
-                ecode = e.response['Error']['Code']
-                emsg = e.response['Error']['Message']
-                print('s3', ecode, emsg)
-                
-            Config.set('s3::buckets', buckets)
-            
-        if self.region in buckets:
-            _buckets = buckets[self.region]
-        else:
-            return []
-            
+        account = Config.get('stsInfo')['Account']
+        cache_key = f's3::buckets::{account}'
+        buckets = Config.get(cache_key, None)
+        if buckets is None:
+            buckets = {}
+            if self.s3Client.can_paginate('list_buckets'):
+                pages = self.s3Client.get_paginator('list_buckets').paginate(
+                    PaginationConfig={'PageSize': 10000})
+            else:
+                # Older supported botocore models predate ListBuckets pagination.
+                pages = [self.s3Client.list_buckets()]
+            for page in pages:
+                for bucket in page['Buckets']:
+                    name = bucket['Name']
+                    region = bucket.get('BucketRegion')
+                    if not region:
+                        try:
+                            location = self.s3Client.get_bucket_location(Bucket=name)
+                        except botocore.exceptions.ClientError as exc:
+                            _warn(f"Skipping {name}: unable to determine its Region ({exc})")
+                            continue
+                        region = location['LocationConstraint'] or 'us-east-1'
+                        if region == 'EU':
+                            region = 'eu-west-1'
+                    Config.set(f's3::bucket_region::{name}', region)
+                    buckets.setdefault(region, []).append(bucket)
+            Config.set(cache_key, buckets)
+
+        _buckets = buckets.get(self.region, [])
         if not self.tags:
             return _buckets
         
@@ -101,7 +85,6 @@ class S3(Service):
             Config.set('S3_HasAccountScanned', True)
             del obj
         
-        objs = {}
         buckets = self.getResources()
         
         # Sequential processing (tool already uses multiprocessing at service level)

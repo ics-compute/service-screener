@@ -240,7 +240,7 @@ class DynamoDbCommon(Evaluator):
                 if 'BillingModeSummary' in self.tables['Table'] and 'BillingMode' in self.tables['Table']['BillingModeSummary'] and self.tables['Table']['BillingModeSummary']['BillingMode'] == 'PROVISIONED':
                     self.results['autoScalingStatus'] = [-1 , '']
 
-        except botocore.exceptions as e:
+        except botocore.exceptions.ClientError as e:
             ecode = e.response['Error']['Code']
             print(ecode)
 
@@ -251,7 +251,7 @@ class DynamoDbCommon(Evaluator):
 
             if len(results['RecoveryPoints']) < 1:
                 self.results['disabledBackup'] = [-1, '']
-        except botocore.exception as e:
+        except botocore.exceptions.ClientError as e:
             ecode = e.response['Error']['Code']
             print(ecode)
 
@@ -416,7 +416,7 @@ class DynamoDbCommon(Evaluator):
                 if _wcuTarget <= 50.0:
                     self.results['autoScalingLowUtil'] = [-1, 'WCU = ' + str(_wcuTarget)]
 
-        except botocore.exceptions as e:
+        except botocore.exceptions.ClientError as e:
             ecode = e.response['Error']['Code']
             print(ecode)
 
@@ -492,28 +492,12 @@ class DynamoDbCommon(Evaluator):
 
     # logic to check encryption at rest
     def _check_encryption_at_rest(self):
-        try:
-            # Check if SSEDescription exists and encryption is enabled
-            sse_description = self.tables['Table'].get('SSEDescription', {})
-
-            if not sse_description:
-                # No encryption configured
-                self.results['encryptionAtRest'] = [-1, 'Encryption at rest is not enabled']
-            else:
-                sse_status = sse_description.get('Status')
-                sse_type = sse_description.get('SSEType')
-
-                # Check if encryption is not enabled or in a transitional state
-                if sse_status not in ['ENABLED', 'ENABLING']:
-                    self.results['encryptionAtRest'] = [-1, f'Encryption status: {sse_status}']
-                # Optionally flag if not using KMS (using default AES256)
-                elif sse_type == 'AES256':
-                    self.results['encryptionAtRest'] = [-1, 'Using default encryption (AES256), consider KMS for better control']
-
-        except botocore.exceptions.ClientError as e:
-            ecode = e.response['Error']['Code']
-            emsg = e.response['Error']['Message']
-            print(ecode, emsg)
+        table = self.tables['Table']
+        if table.get('TableArn'):
+            # DynamoDB encrypts every table; SSEDescription describes a key
+            # selection and may be absent with the default AWS owned key.
+            desc = table.get('SSEDescription') or {}
+            self.results['encryptionAtRest'] = [1, 'Encrypted by default (' + (desc.get('SSEType') or 'AWS owned key') + ')']
 
     # logic to check global table version
     def _check_global_table_version(self):

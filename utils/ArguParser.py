@@ -45,6 +45,11 @@ class ArguParser:
         #    "required": False,
         #    "default": False
         #},
+        "recheck-security": {
+            "required": False,
+            "default": None,
+            "help": "Re-evaluate Security findings from a saved account api-full.json and write security-recheck.json and .csv beside it."
+        },
         "ztestmode": {
             "required": False,
             "default": False
@@ -73,8 +78,8 @@ class ArguParser:
         },
         'workerCounts':{
             "required": False,
-            "default": 4,
-            "help": "Number of parallel threads, recommend 4 for Cloudshell"
+            "default": None,
+            "help": "Number of parallel scan processes. Default: 4 to 8, depending on free memory"
         },
         'beta': {
             "required": False,

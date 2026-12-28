@@ -1,5 +1,6 @@
 import boto3, json, botocore, base64, os
-from botocore.exceptions import BotoCoreError
+from botocore.exceptions import BotoCoreError, ClientError
+from frameworks.WAFS.guidance import title_digest
 from botocore.config import Config as bConfig
 from utils.Config import Config
 from datetime import datetime
@@ -288,73 +289,42 @@ class WATools():
                 _warn(f"An error occurred while creating the milestone: {str(e)}")
                 return None
 
-    def listAnswers(self):
-        if self.HASPERMISSION == False:
-            return None
+    def listAnswers(self, reviewed_titles):
+        self.answerSets = {}
+        self.selectedChoices = {}
+        if not self.HASPERMISSION:
+            return
 
-        next_token = None
-        ansArgs = {
-            'WorkloadId': self.waInfo['WorkloadId'],
-            'LensAlias': self.waInfo['LensesAlias'],
-            'PillarId': self.pillarId,
-            # 'MilestoneNumber': self.waInfo['MilestoneNumber'],
-            'MaxResults': 50
-        }
-
-        isSuccess = False
-        maxRetry = 3
-        currAttempt = 0
-        while True:
-            currAttempt = currAttempt + 1
-            try:
-                resp = self.waClient.list_answers(**ansArgs)
-                isSuccess = True
-                break
-            except botocore.errorfactory.ResourceNotFoundException:
-                # wait for 3 seconds before retrying
-                print("*** [WATools] ListAnswer failed, waiting workload to be generated, retry in 3 seconds")
-                if currAttempt >= maxRetry:
-                    break
-                time.sleep(3)
-
-        if isSuccess == False:
-            print("*** [WATools] Unable to retrieve list of checklists, skipped WATool integration")
-            return None
-
-        answers = []
+        # Lens versions can number or order practices differently. Match the
+        # published practice title before attaching evidence to a live choice.
+        by_digest = {digest: practice for practice, digest in reviewed_titles.items()}
+        args = {'WorkloadId': self.waInfo['WorkloadId'], 'LensAlias': self.waInfo['LensesAlias'],
+                'PillarId': self.pillarId, 'MaxResults': 50}
         try:
-            while True:
-                if next_token:
-                    ansArgs['nextToken'] = next_token
-
-                resp = self.waClient.list_answers(**ansArgs)
-                # print(resp['AnswerSummaries'])
-                answers.extend(resp['AnswerSummaries'])
-
-                next_token = resp.get('NextTOken')
-                if not next_token:
+            for attempt in range(3):
+                try:
+                    response = self.waClient.list_answers(**args)
                     break
-        except BotoCoreError as e:
-            _warn(f"[ERROR - WATOOLS]: {str(e)}")
+                except self.waClient.exceptions.ResourceNotFoundException:
+                    if attempt == 2:
+                        raise
+                    time.sleep(3)
+            while True:
+                for answer in response['AnswerSummaries']:
+                    question_id = answer['QuestionId']
+                    self.selectedChoices[question_id] = set(answer.get('SelectedChoices', []))
+                    for choice in answer.get('Choices', []):
+                        practice = by_digest.get(title_digest(choice['Title']))
+                        if practice:
+                            self.answerSets[practice] = (question_id, choice['ChoiceId'], choice['Title'])
+                token = response.get('NextToken')
+                if not token:
+                    break
+                args['NextToken'] = token
+                response = self.waClient.list_answers(**args)
+        except (ClientError, BotoCoreError) as exc:
             self.HASPERMISSION = False
-            return None
-
-        i = 1
-        j = 1
-        answerSets = {}
-        for ans in answers:
-            j = 1
-            answerSets[f'{i:02}'] = [ans['QuestionId'], ans['QuestionTitle']]
-            # print(ans['QuestionId'])
-            for choice in ans['Choices']:
-                # print(choice)
-                fkey = f'{i:02}::{j:02}'
-                answerSets[fkey] = [choice['ChoiceId'], choice['Title']]
-                j = j+1
-
-            i = i+1
-
-        self.answerSets = answerSets
+            _warn(f'Unable to read Well-Architected answers: {exc}')
 
     def updateAnswers(self, questionId, selectedChoices, unselectedNotes):
         if self.HASPERMISSION == False:

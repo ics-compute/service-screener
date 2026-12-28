@@ -8,7 +8,7 @@ An open source guidance tool for AWS environments. Click [here](https://d3si63ni
 
 Service Screener runs automated checks on AWS environments and provides recommendations based on AWS and community best practices. Use it to improve Security, Reliability, Operational Excellence, Performance Efficiency, and Cost Optimisation at the service level — complementing the [AWS Well-Architected Tool](https://aws.amazon.com/well-architected-tool/).
 
-It makes read-only API calls (`describe`, `get`, `list`) plus briefly creates and auto-deletes an empty CloudFormation marker stack (`ssv2-xxxxxxxxxxxx`) for audit purposes.
+Screening reads service configuration and writes reports locally. CloudFormation screening inspects existing stacks.
 
 ---
 
@@ -190,13 +190,8 @@ python3 main.py --regions ap-southeast-1 --profile myprofile
 1. Review the [DISCLAIMER](./docs/DISCLAIMER.md) before proceeding.
 2. An existing AWS account.
 3. An IAM user/role with sufficient read permissions ([ReadOnlyAccess](https://docs.aws.amazon.com/aws-managed-policy/latest/reference/ReadOnlyAccess.html)) plus:
-   - `cloudformation:CreateStack` / `cloudformation:DeleteStack` (for the audit marker stack)
    - `AWSCloudShellFullAccess` (if running from CloudShell)
 4. For cross-account scans: `iam:SetSecurityTokenServicePreferences` plus a deployed assume-role.
-
-### Why CloudFormation permissions are required
-
-Service Screener creates a temporary, empty CloudFormation stack per run (`ssv2-xxxxxxxxxxxx`) for audit and compliance purposes. It contains no resources, incurs no cost, and is automatically deleted when the scan completes. The stack remains visible under "Deleted" stacks for audit trail purposes.
 
 ---
 
@@ -262,12 +257,38 @@ screener --regions ap-southeast-1 --services ec2,iam,s3 --disable-custom-pages 1
 screener --regions ap-southeast-1 --beta 1 --others '{"WA": {"region": "ap-southeast-1", "reportName": "SS_Report", "newMileStone": 1}}'
 ```
 
-**Migration Evaluation ID (AWS Partners)**
+---
+
+## Recheck Security findings
+
+Use the account's saved `api-full.json` as the baseline. Rechecks also accept reports from previous versions that contain `__metadata.accountId`. Keep a copy outside the normal scan output directory if you plan to run another full scan.
+
 ```bash
-screener --regions ap-southeast-1 --others '{"mpe": {"id": "aaaa-1111-cccc"}}'
+.venv/bin/python main.py --recheck-security /path/to/api-full.json --profile prod
 ```
 
----
+The command verifies the account with STS, then runs the service scanners for the Regions represented in the baseline's Security worksheet. It skips report rendering, custom pages, and enrichment. Other findings encountered during those scans are excluded. Optional `--services` and `--regions` narrow the recheck. Global findings use the scanner's global endpoint.
+
+A baseline written by an earlier screener version can show `resolved` for findings whose rule has since been corrected, with no change in the account. This applies to `dynamodb.encryptionAtRest` and `s3.ServerSideEncrypted`: AWS encrypts both by default, and the evidence reads `Encrypted by default`. Do not report these as remediation work.
+
+The command prints counts and writes `security-recheck.json` and `security-recheck.csv` next to the baseline, replacing those from an earlier recheck. Each JSON row identifies the service, Region, resource, check, status, current evidence and framework mapping. The CSV has the same rows without the mapping, sorted with resolved findings first. The recheck uses the current version of each rule.
+
+| Status | Meaning |
+|---|---|
+| `resolved` | The same resource passed the same check, or the check ran to completion on it without any AWS error and no longer reported the finding. |
+| `still_open` | The same resource and check failed again. |
+| `not_found` | The service was read without errors and no longer returned the resource. Confirm that it was deleted and not renamed or filtered out. |
+| `unverified` | The check could not prove either result: a read failed, the scope was skipped, the evidence was inconclusive, or the rule no longer exists. The evidence column gives the reason. An inventory read error affects the whole service and Region. |
+
+### Security Pillar guidance
+
+Security findings include a dated `securityGuidance` mapping in `api-full.json`. The finding's documentation links open the corresponding AWS best practices. A `manual_review` mapping identifies a check whose applicability depends on workload requirements or has no direct practice match. The mapping describes the subject of the check. A finding alone cannot establish compliance with an entire AWS practice.
+
+The catalog was reviewed on 2026-12-28. To check for renamed, added, or retired practices, run the following command. It compares the published IDs and titles and validates the referenced local rule keys. Rule thresholds, AWS implementation details, and changes to guidance under an unchanged title still need review. The command reads public documentation and requires no AWS credentials. [AWS Well-Architected Security Pillar](https://docs.aws.amazon.com/wellarchitected/latest/framework/security.html)
+
+```bash
+python3 scripts/validate_frameworks.py frameworks/WAFS/map.json --check-aws-security
+```
 
 ## Where the output goes
 
@@ -320,6 +341,7 @@ See the [suppressions documentation](./docs/Suppressions.md) for details.
 - **Cloudscape UI** (`cloudscape-ui/`) — React single-file report; build once with `npm ci && npm run build`.
 - **MCP server** at `usecases/mcp/` for querying cached scan results from any MCP-aware client.
 - **`--disable-custom-pages 1`** skips TA/COH/aggregation for faster scans.
+- **Parallel scanning** runs one process for each service and Region. `--workerCounts <n>` sets the number of processes. The default is 4 to 8, depending on free memory. Lower it if AWS throttles the account.
 - **`--sequential 1`** disables concurrency (useful for debugging).
 - Node `^20.19.0` or `>=22.12.0` required for the Cloudscape build; `package-lock.json` is authoritative — use `npm ci`.
 

@@ -120,48 +120,20 @@ class Evaluator():
         # Fall back to sequential if explicitly requested via --sequential flag
         use_sequential = Config.get('sequential', False)
 
-        if use_sequential:
-            # Sequential execution (for debugging or compatibility)
-            for method in methods:
-                if not rules or str.lower(method[6:]) in rules:
-                    try:
-
-                        startTime = time.time()
-                        if debugFlag:
-                            print('--- --- fn: ' + method)
-
-                        getattr(self, method)()
-                        timeSpent = round(time.time() - startTime, 3)
-                        if debugFlag:
-                            if timeSpent >= 0.2:
-                                _warn("Long running checks {}s".format(timeSpent))
-                        elif timeSpent >= 3:
-                            _warn("[Slow] {} took {}s".format(method, timeSpent))
-
-                        if timeSpent >= 3:
-                            _log_slow_check(self, method, timeSpent)
-
-                    except botocore.exceptions.ClientError as e:
-                        code = e.response['Error']['Code']
-                        msg = e.response['Error']['Message']
-                        print(code, msg)
-                        print(traceback.format_exc())
-                        emsg.append(traceback.format_exc())
-                    except Exception:
-                        ecnt += 1
-                        print(traceback.format_exc())
-                        emsg.append(traceback.format_exc())
+        evidence = Config.get('recheck_evidence')
+        if evidence:
+            emsg = evidence.run_checks(self, filteredMethods, runSingleCheck)
+        elif use_sequential or len(filteredMethods) < 2:
+            emsg = [result for method in filteredMethods
+                    if (result := runSingleCheck(self, method)) != 'OK']
         else:
-            # Concurrent execution (default for better performance)
             with cf.ThreadPoolExecutor() as executor:
                 futures = [executor.submit(runSingleCheck, self, method) for method in filteredMethods]
-
                 for future in cf.as_completed(futures):
-                    if future.result() == 'OK':
-                        continue
-                    else:
-                        emsg.append(future.result())
-                        ecnt += 1
+                    result = future.result()
+                    if result != 'OK':
+                        emsg.append(result)
+        ecnt = len(emsg)
 
         if emsg:
             with open(_C.FORK_DIR + '/error.txt', 'a+') as f:
@@ -192,6 +164,8 @@ class Evaluator():
 
     ## Enhancement 20240117 - Capture all scanned resources
     def __del__(self):
+        if Config.get('recheck_evidence'):
+            return
         try:
             driver = type(self).__name__.lower()
             classPrefix = Config.getDriversClassPrefix(driver)
@@ -223,7 +197,8 @@ class Evaluator():
             scanned.append(';'.join([config_value, driver_value, name_value, error_value]))
             Config.set(ConfigKey, scanned)
 
-            ## Handle custom page requirement
+            if Config.get('disable_custom_pages'):
+                return
             cp = CustomPage()
         except Exception as e:
             # Prevent destructor errors from propagating

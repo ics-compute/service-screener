@@ -40,6 +40,10 @@ import argparse
 import json
 import sys
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from html.parser import HTMLParser
+import re
+from urllib.request import urlopen
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -227,6 +231,59 @@ def reportUnmapped(universe):
             print(f"{service}: absent from {', '.join(missing)}")
 
 
+class FrameworkLinks(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.links = {}
+        self.href = None
+        self.label = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == 'a':
+            self.href = dict(attrs).get('href')
+            self.label = []
+
+    def handle_data(self, data):
+        if self.href:
+            self.label.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == 'a' and self.href:
+            self.links[self.href.removeprefix('./')] = ' '.join(''.join(self.label).split())
+            self.href = None
+
+
+def check_aws_security():
+    """Compare reviewed IDs and titles with AWS, without sending scan data."""
+    sys.path.insert(0, str(ROOT))
+    from frameworks.WAFS.guidance import MAP_PATH, SOURCE, title_digest
+
+    def links(page):
+        parser = FrameworkLinks()
+        with urlopen(SOURCE + page, timeout=15) as response:
+            parser.feed(response.read().decode('utf-8'))
+        return parser.links
+
+    catalog = json.loads(MAP_PATH.read_text())
+    questions = sorted(page for page in links('security.html') if re.fullmatch(r'sec[0-9]+\.html', page))
+    if not questions:
+        raise ValueError('Could not read the AWS Security catalog')
+    current = {}
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for page, items in zip(questions, pool.map(links, questions)):
+            question = page[:-5].upper()
+            for target, label in items.items():
+                practice = target[:-5].upper()
+                if re.fullmatch(question + r'-BP[0-9]+\.html', target, re.I):
+                    current[practice] = title_digest(label)
+    expected = catalog['practiceTitleDigests']
+    mapped = {f'{q}-{bp}' for q, entries in catalog['mapping'].items() for bp in entries}
+    for key in sorted(mapped | expected.keys() | current.keys()):
+        if key not in mapped or key not in current or current[key] != expected.get(key):
+            print(f'{key}: review AWS practice and local mappings')
+    return mapped == current.keys() and expected == current
+
+
 def main():
     parser = argparse.ArgumentParser(
         description='Validate framework map.json files against real checks')
@@ -236,6 +293,8 @@ def main():
                         help='Print a service-vs-framework coverage matrix')
     parser.add_argument('--strict', action='store_true',
                         help='Treat warnings (duplicates) as failures too')
+    parser.add_argument('--check-aws-security', action='store_true',
+                        help='Also compare WAFS practice IDs and titles to the live AWS Security Pillar')
     args = parser.parse_args()
 
     universe = loadCheckUniverse()
@@ -295,6 +354,14 @@ def main():
         print(f"All framework mappings resolve to real checks."
               + (f" ({totalWarnings} warning(s))" if totalWarnings else ""))
 
+    if args.check_aws_security:
+        try:
+            if not check_aws_security():
+                return 1
+            print("AWS Security Pillar practice IDs and titles match the reviewed catalog.")
+        except (OSError, ValueError) as exc:
+            print(f"Could not verify the AWS Security Pillar: {exc}", file=sys.stderr)
+            return 1
     if args.strict and totalWarnings:
         exitCode = 1
 

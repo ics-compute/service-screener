@@ -1,5 +1,4 @@
 import botocore
-import boto3
 
 from utils.Config import Config
 from services.Evaluator import Evaluator
@@ -159,7 +158,7 @@ class CloudtrailCommon(Evaluator):
 
         try:
             # Get KMS key policy
-            kmsClient = boto3.client('kms')
+            kmsClient = Config.get('ssBoto').client('kms', region_name=Config.get('scan_region'))
             response = kmsClient.get_key_policy(
                 KeyId=kmsKeyId,
                 PolicyName='default'
@@ -212,8 +211,8 @@ class CloudtrailCommon(Evaluator):
             return
 
         try:
-            logsClient = boto3.client('logs')
-            cwClient = boto3.client('cloudwatch')
+            logsClient = Config.get('ssBoto').client('logs', region_name=Config.get('scan_region'))
+            cwClient = Config.get('ssBoto').client('cloudwatch', region_name=Config.get('scan_region'))
 
             # Get metric filters for this log group
             response = logsClient.describe_metric_filters(

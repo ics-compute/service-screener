@@ -1,7 +1,7 @@
+import threading
 import urllib.parse
 from datetime import date
 
-import boto3
 import botocore
 import json
 
@@ -14,6 +14,8 @@ class S3Bucket(Evaluator):
         super().__init__()
         self.bucket = bucket
         self.s3Client = s3Client
+        self._read_cache = {}
+        self._read_lock = threading.Lock()
 
         self._resourceName = bucket
 
@@ -81,15 +83,26 @@ class S3Bucket(Evaluator):
         except (json.JSONDecodeError, KeyError):
             return False
 
+    def _read_bucket_setting(self, operation, missing_code):
+        # Several concurrent checks consume the same bucket setting.
+        with self._read_lock:
+            if operation not in self._read_cache:
+                try:
+                    response = getattr(self.s3Client, operation)(Bucket=self.bucket)
+                except botocore.exceptions.ClientError as exc:
+                    if exc.response['Error']['Code'] != missing_code:
+                        raise
+                    response = {}
+                self._read_cache[operation] = response
+            return self._read_cache[operation]
+
     def getBucketPolicy(self):
-        try:
-            policy = self.s3Client.get_bucket_policy(
-                Bucket=self.bucket
-            )
-            return policy['Policy']
-        except botocore.exceptions.ClientError as e:
-            if e.response['Error']['Code'] == 'NoSuchBucketPolicy':
-                return None
+        return self._read_bucket_setting('get_bucket_policy', 'NoSuchBucketPolicy').get('Policy')
+
+    def _encryption_rules(self):
+        response = self._read_bucket_setting(
+            'get_bucket_encryption', 'ServerSideEncryptionConfigurationNotFoundError')
+        return response.get('ServerSideEncryptionConfiguration', {}).get('Rules', [])
 
     def aclAllowsPublicRead(self, bucket_acl):
         acl_allows_public_read = False
@@ -108,16 +121,12 @@ class S3Bucket(Evaluator):
         return acl_allows_public_write
 
     def _checkEncrypted(self):
-        self.results['ServerSideEncrypted'] = [1, 'On']
-        try:
-            resp = self.s3Client.get_bucket_encryption(
-                Bucket=self.bucket
-            )
-            if "kms" not in resp.get('ServerSideEncryptionConfiguration').get('Rules')[0].get('ApplyServerSideEncryptionByDefault').get('SSEAlgorithm'):
-                self.results['SSEWithKMS'] = [1, 'On']
-        except botocore.exceptions.ClientError as e:
-            if e.response['Error']['Code'] == 'ServerSideEncryptionConfigurationNotFoundError':
-                self.results['ServerSideEncrypted'] = [-1, 'Off']
+        rules = self._encryption_rules()
+        # S3 applies SSE-S3 to new uploads in the absence of a custom default.
+        algorithm = (rules[0]['ApplyServerSideEncryptionByDefault']['SSEAlgorithm']
+                     if rules else 'AES256')
+        self.results['ServerSideEncrypted'] = [1, f'Encrypted by default ({algorithm})']
+        self.results['SSEWithKMS'] = [1 if algorithm in ('aws:kms', 'aws:kms:dsse') else -1, algorithm]
 
     def _checkAccess(self):
         self.results['PublicAccessBlock'] = [-1, 'Off']
@@ -144,11 +153,9 @@ class S3Bucket(Evaluator):
             bucket_acl = self.s3Client.get_bucket_acl(
                 Bucket=self.bucket
             )
-            self.results['AccessControlList'] = [-1, 'Enabled']
         except botocore.exceptions.ClientError as e:
             if e.response['Error']['Code'] == 'NoSuchAcl':
                 public_acl_restricted = True
-                self.results['AccessControlList'] = [1, 'Disabled']
                 # Don't return - continue with public access checks
 
         policy = self.getBucketPolicy()
@@ -171,21 +178,12 @@ class S3Bucket(Evaluator):
         else:
             self.results['PublicWriteAccessBlock'] = [-1, 'NotProhibited']
 
+
     def _checkMfaDeleteAndVersioning(self):
-        self.results['MFADelete'] = [-1, 'Off']
-        self.results['BucketVersioning'] = [-1, 'Off']
-
-        try:
-            resp = self.s3Client.get_bucket_versioning(
-                Bucket=self.bucket
-            )
-            if resp.get('Status') == "MFADelete":
-                self.results['MFADelete'] = [1, 'On']
-
-            if resp.get('Status') == "Enabled":
-                self.results['BucketVersioning'] = [1, 'On']
-        except botocore.exceptions.ClientError as e:
-            print("[{}] Unable to get Bucket Versioning Informaton, skip".format(self.bucket))
+        versioning = self.s3Client.get_bucket_versioning(Bucket=self.bucket)
+        for rule, field in [('MFADelete', 'MFADelete'), ('BucketVersioning', 'Status')]:
+            value = versioning.get(field, 'Disabled')
+            self.results[rule] = [1 if value == 'Enabled' else -1, value]
 
     def _checkObjectLock(self):
         self.results['ObjectLock'] = [1, 'On']
@@ -313,26 +311,13 @@ class S3Bucket(Evaluator):
         Check if Bucket Owner Enforced setting is enabled.
         This setting disables ACLs and ensures bucket owner has full control.
         """
-        self.results['BucketOwnerEnforced'] = [-1, 'Off']
-
-        try:
-            resp = self.s3Client.get_bucket_ownership_controls(Bucket=self.bucket)
-            ownership = resp.get('OwnershipControls', {}).get('Rules', [])
-
-            if ownership and len(ownership) > 0:
-                object_ownership = ownership[0].get('ObjectOwnership')
-                if object_ownership == 'BucketOwnerEnforced':
-                    self.results['BucketOwnerEnforced'] = [1, 'On']
-                else:
-                    self.results['BucketOwnerEnforced'] = [-1, f'Set to {object_ownership}']
-
-        except botocore.exceptions.ClientError as e:
-            if e.response['Error']['Code'] == 'OwnershipControlsNotFoundError':
-                # No ownership controls configured - ACLs are still enabled
-                self.results['BucketOwnerEnforced'] = [-1, 'Not Configured']
-            else:
-                # Other errors - unable to check
-                print(f"[{self.bucket}] Unable to get Ownership Controls: {e.response['Error']['Code']}")
+        response = self._read_bucket_setting(
+            'get_bucket_ownership_controls', 'OwnershipControlsNotFoundError')
+        rules = response.get('OwnershipControls', {}).get('Rules', [])
+        ownership = rules[0]['ObjectOwnership'] if rules else 'Not configured'
+        status = 1 if ownership == 'BucketOwnerEnforced' else -1
+        self.results['BucketOwnerEnforced'] = [status, ownership]
+        self.results['AccessControlList'] = [status, ownership]
 
     def _checkTransferAcceleration(self):
         """
@@ -444,80 +429,24 @@ class S3Bucket(Evaluator):
             print(f"[{self.bucket}] Unable to parse bucket policy: {e}")
 
     def _checkSSECBlocking(self):
-        """
-        Check if SSE-C (Server-Side Encryption with Customer-Provided Keys) is blocked.
-        AWS recommends blocking SSE-C and using SSE-S3 or SSE-KMS instead to reduce
-        operational complexity and key management risks.
-        """
-        self.results['SSECBlocking'] = [-1, 'SSE-C not blocked']
-
-        # Check if bucket policy blocks SSE-C
-        policy_blocks_ssec = False
-        policy_str = self.getBucketPolicy()
-
-        if policy_str:
-            try:
-                policy = json.loads(policy_str)
-
-                for statement in policy.get('Statement', []):
-                    effect = statement.get('Effect')
-
-                    # Look for Deny statements that block SSE-C
-                    if effect == 'Deny':
-                        condition = statement.get('Condition', {})
-
-                        # Check for SSE-C blocking conditions
-                        string_equals = condition.get('StringEquals', {})
-                        string_not_equals = condition.get('StringNotEquals', {})
-
-                        # Common pattern: Deny if SSE-C algorithm is specified
-                        if 's3:x-amz-server-side-encryption-customer-algorithm' in string_equals:
-                            policy_blocks_ssec = True
-                            break
-
-                        # Alternative pattern: Deny if not using SSE-S3 or SSE-KMS
-                        sse_algorithm = string_not_equals.get('s3:x-amz-server-side-encryption', '')
-                        if sse_algorithm:
-                            # If the policy denies anything that's not SSE-S3 or KMS, it blocks SSE-C
-                            if isinstance(sse_algorithm, str) and sse_algorithm in ['AES256', 'aws:kms']:
-                                policy_blocks_ssec = True
-                                break
-                            elif isinstance(sse_algorithm, list) and any(alg in ['AES256', 'aws:kms'] for alg in sse_algorithm):
-                                policy_blocks_ssec = True
-                                break
-
-            except (json.JSONDecodeError, KeyError) as e:
-                print(f"[{self.bucket}] Unable to parse bucket policy for SSE-C check: {e}")
-
-        # Check if default encryption is configured (SSE-S3 or SSE-KMS)
-        has_default_encryption = False
-        try:
-            resp = self.s3Client.get_bucket_encryption(Bucket=self.bucket)
-            rules = resp.get('ServerSideEncryptionConfiguration', {}).get('Rules', [])
-
-            if rules:
-                sse_algorithm = rules[0].get('ApplyServerSideEncryptionByDefault', {}).get('SSEAlgorithm', '')
-                if sse_algorithm in ['AES256', 'aws:kms']:
-                    has_default_encryption = True
-
-        except botocore.exceptions.ClientError as e:
-            if e.response['Error']['Code'] != 'ServerSideEncryptionConfigurationNotFoundError':
-                print(f"[{self.bucket}] Unable to get encryption config: {e.response['Error']['Code']}")
-
-        # Evaluate SSE-C blocking status
-        if policy_blocks_ssec and has_default_encryption:
-            self.results['SSECBlocking'] = [1, 'SSE-C blocked (policy + default encryption)']
-        elif policy_blocks_ssec:
-            self.results['SSECBlocking'] = [1, 'SSE-C blocked (policy only)']
-        elif has_default_encryption:
-            self.results['SSECBlocking'] = [-1, 'Default encryption set but no policy blocking SSE-C']
-        # else: remains as 'SSE-C not blocked'
+        rules = self._encryption_rules()
+        types = [kind for rule in rules
+                 for kind in rule.get('BlockedEncryptionTypes', {}).get('EncryptionType', [])]
+        if 'SSE-C' in types:
+            self.results['SSECBlocking'] = [1, 'Bucket blocks SSE-C writes']
+        elif 'NONE' in types:
+            self.results['SSECBlocking'] = [-1, 'Bucket setting permits SSE-C writes']
+        else:
+            self.results['SSECBlocking'] = [0, 'S3 did not return the blocked encryption types']
 
     def _checkPublicAccessDocumentation(self):
         """
         Check if public buckets have proper approval documentation via tags.
         Public access should be intentional and documented with approval tags.
         """
+        if not {'PublicReadAccessBlock', 'PublicWriteAccessBlock'} <= self.results.keys():
+            self.results['PublicAccessDocumentation'] = [0, 'Public access status unavailable']
+            return
         self.results['PublicAccessDocumentation'] = [1, 'Not public or documented']
 
         # First, determine if bucket is public

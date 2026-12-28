@@ -144,7 +144,7 @@ class Ec2Instance(Evaluator):
             if pos > 0:
                 sqlVers = image['Name'][pos+4:pos+8]
                 self.addII('SQLServer', sqlVers)
-                if EolVersion >= sqlVers:
+                if str(EolVersion) >= sqlVers:
                     self.results['SQLServerEOL'] = [-1, image['Name']]
 
     def _checkWindowsServerEdition(self):
@@ -167,6 +167,7 @@ class Ec2Instance(Evaluator):
 
                 if not nameInfo[1] in EolVersion:
                     _warn("Windows Edition not found in EOL Lookup: {}".format(nameInfo[1]))
+                    self.results['WindowsOSOutdated'] = [0, 'No support dates for Windows Server ' + nameInfo[1]]
                 else:
                     eolInfo = EolVersion[nameInfo[1]]
                     if eolInfo['isOutdate']:
@@ -429,11 +430,13 @@ class Ec2Instance(Evaluator):
         """Check if instance enforces IMDSv2 (HttpTokens = required)"""
         instance = self.ec2InstanceData
         metadataOptions = instance.get('MetadataOptions', {})
-        httpTokens = metadataOptions.get('HttpTokens', 'optional')
-
-        if httpTokens != 'required':
-            self.results['EC2IMDSv2'] = [-1, 'Not enforced']
-        return
+        if metadataOptions.get('HttpEndpoint') == 'disabled':
+            self.results['EC2IMDSv2'] = [1, 'Metadata endpoint disabled']
+        elif metadataOptions.get('State') == 'pending':
+            self.results['EC2IMDSv2'] = [0, 'Metadata option change pending']
+        elif metadataOptions.get('HttpTokens') in ('required', 'optional'):
+            tokens = metadataOptions['HttpTokens']
+            self.results['EC2IMDSv2'] = [1 if tokens == 'required' else -1, tokens]
 
     def _checkStoppedTooLong(self):
         """Flag instances stopped for more than 30 days (still incurring EBS cost)"""

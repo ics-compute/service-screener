@@ -1,32 +1,71 @@
 import json
-import os
-import sys
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 import botocore
-import boto3
 
 from utils.Config import Config
 from utils.Policy import Policy
 from services.Evaluator import Evaluator
-import constants as _C
 
 class LambdaCommon(Evaluator):
-    RUNTIME_PREFIX = [
-        'nodejs',
-        'python',
-        'java',
-        'dotnetcore',
-        'dotnet',
-        'go',
-        'ruby'
-    ]
+    # Deprecation date of every Lambda runtime identifier, past and scheduled.
+    # A runtime is unsupported from its date on (Security Hub control Lambda.2).
+    # https://docs.aws.amazon.com/lambda/latest/dg/lambda-runtimes.html
+    # Reviewed 2026-12-28.
+    RUNTIME_DEPRECATION_DATES = {
+        'nodejs': '2016-08-30',
+        'nodejs4.3': '2020-03-05',
+        'nodejs4.3-edge': '2020-03-05',
+        'nodejs6.10': '2019-08-12',
+        'nodejs8.10': '2020-03-06',
+        'nodejs10.x': '2021-07-30',
+        'nodejs12.x': '2023-03-31',
+        'nodejs14.x': '2023-12-04',
+        'nodejs16.x': '2024-06-12',
+        'nodejs18.x': '2025-09-01',
+        'nodejs20.x': '2026-04-30',
+        'nodejs22.x': '2027-05-30',
+        'nodejs24.x': '2028-04-30',
+        'nodejs26.x': '2029-04-30',
+        'python2.7': '2021-07-15',
+        'python3.6': '2022-07-18',
+        'python3.7': '2023-12-04',
+        'python3.8': '2024-10-14',
+        'python3.9': '2025-12-15',
+        'python3.10': '2026-10-31',
+        'python3.11': '2027-06-30',
+        'python3.12': '2028-10-31',
+        'python3.13': '2029-06-30',
+        'python3.14': '2029-06-30',
+        'python3.15': '2029-06-30',
+        'java8': '2024-01-08',
+        'java8.al2': '2027-06-30',
+        'java8.al2023': '2029-06-30',
+        'java11': '2027-06-30',
+        'java11.al2023': '2029-06-30',
+        'java17': '2027-06-30',
+        'java17.al2023': '2029-06-30',
+        'java21': '2029-06-30',
+        'java25': '2029-06-30',
+        'dotnetcore1.0': '2019-06-27',
+        'dotnetcore2.0': '2019-05-30',
+        'dotnetcore2.1': '2022-01-05',
+        'dotnetcore3.1': '2023-04-03',
+        'dotnet6': '2024-12-20',
+        'dotnet8': '2026-11-10',
+        'dotnet10': '2028-11-14',
+        'ruby2.5': '2021-07-30',
+        'ruby2.7': '2023-12-07',
+        'ruby3.2': '2026-03-31',
+        'ruby3.3': '2027-03-31',
+        'ruby3.4': '2028-03-31',
+        'ruby4.0': '2029-03-31',
+        'go1.x': '2024-01-08',
+        'provided': '2024-01-08',
+        'provided.al2': '2026-07-31',
+        'provided.al2023': '2029-06-30',
+    }
 
-    CUSTOM_RUNTIME_PREFIX = [
-        'provided'
-    ]
-
-    RUNTIME_PATH = _C.BOTOCORE_DIR + '/data/lambda/2015-03-31/service-2.json'
     CW_HISTORY_DAYS = [30, 7]
 
     def __init__(self, lambda_, lambda_client, iam_client, role_count, bConfig=None):
@@ -174,68 +213,22 @@ class LambdaCommon(Evaluator):
             self.results['lambdaRoleReused'] = [-1, self.lambda_['Role']]
         return
 
-    ## <TODO>
-    ## Cache the runtime_version and enum instead of looping everytime
     def _check_runtime(self):
-        if not os.path.exists(self.RUNTIME_PATH):
-            print("Skipped runtime version check due to unable to locate runtime option path")
+        ## Container image functions have no managed runtime
+        if self.lambda_.get('PackageType') != 'Zip':
             return
 
-        ## Container based will skip
-        if self.lambda_['PackageType'] != 'Zip':
+        runtime = self.lambda_.get('Runtime')
+        deprecatedOn = self.RUNTIME_DEPRECATION_DATES.get(runtime)
+
+        ## A runtime newer than the table is left alone rather than guessed at
+        if deprecatedOn is None:
             return
 
-        arr = Config.get('lambdaRunTimeList', False)
-        if arr == False:
-            with open(self.RUNTIME_PATH, 'r') as f:
-                arr = json.load(f)
-
-            Config.set('lambdaRunTimeList', arr)
-
-        runtime = self.lambda_['Runtime']
-
-        runtime_prefix = ''
-        runtime_version = ''
-
-        for prefix in self.CUSTOM_RUNTIME_PREFIX:
-            if runtime.startswith(prefix):
-                return
-
-        for prefix in self.RUNTIME_PREFIX:
-            if runtime.startswith(prefix):
-                runtime_prefix = prefix
-
-                replace_arr = [runtime_prefix]
-                if prefix in ['go', 'nodejs']:
-                    replace_arr.append('.x')
-                if prefix == 'nodejs':
-                    replace_arr.append('-edge')
-
-                runtime_version = runtime
-                for item in replace_arr:
-                    runtime_version = runtime_version.replace(item, '')
-                break
-
-        # skip java check
-        if runtime_prefix == 'java':
-            return
-
-        for option in arr['shapes']['Runtime']['enum']:
-            if not option.startswith(runtime_prefix):
-                continue
-            else:
-                option_version = option
-                for item in replace_arr:
-                    option_version = option_version.replace(item, '')
-                if option_version == '':
-                    option_version = 0
-
-                if float(option_version) > float(runtime_version):
-                    self.results['lambdaRuntimeUpdate'] = [-1, runtime]
-                    return
-
-        return
-
+        if date.today().isoformat() >= deprecatedOn:
+            self.results['lambdaRuntimeUpdate'] = [-1, runtime + ' (deprecated ' + deprecatedOn + ')']
+        else:
+            self.results['lambdaRuntimeUpdate'] = [1, runtime]
 
     def _check_function_in_used(self):
         for day in self.CW_HISTORY_DAYS:
@@ -286,7 +279,7 @@ class LambdaCommon(Evaluator):
             sqs_client = Config.get('SQSClient')
             if not sqs_client:
                 bconfig = Config.get('bConfig', None)
-                sqs_client = boto3.client('sqs') if not bconfig else boto3.client('sqs', config=bconfig)
+                sqs_client = Config.get('ssBoto').client('sqs', region_name=Config.get('scan_region'), config=bconfig or None)
                 Config.set('SQSClient', sqs_client)
 
             for mapping in mappings.get('EventSourceMappings', []):
@@ -477,7 +470,7 @@ class LambdaCommon(Evaluator):
 
             guardduty_client = Config.get('GuardDutyClient')
             if not guardduty_client:
-                guardduty_client = boto3.client('guardduty', config=self.bConfig)
+                guardduty_client = Config.get('ssBoto').client('guardduty', region_name=Config.get('scan_region'), config=self.bConfig)
                 Config.set('GuardDutyClient', guardduty_client)
 
             # List detectors
@@ -532,7 +525,7 @@ class LambdaCommon(Evaluator):
             # Get CloudWatch Logs client
             logs_client = Config.get('LogsClient')
             if not logs_client:
-                logs_client = boto3.client('logs', config=self.bConfig)
+                logs_client = Config.get('ssBoto').client('logs', region_name=Config.get('scan_region'), config=self.bConfig)
                 Config.set('LogsClient', logs_client)
 
             # Query CloudWatch Logs Insights for max memory used
@@ -553,7 +546,7 @@ class LambdaCommon(Evaluator):
             | stats max(@maxMemoryUsed) as maxMemory
             """
 
-            from datetime import datetime, timedelta
+            from datetime import date, datetime, timedelta
             start_time = int((datetime.utcnow() - timedelta(days=7)).timestamp())
             end_time = int(datetime.utcnow().timestamp())
 
@@ -613,7 +606,7 @@ class LambdaCommon(Evaluator):
             # Get CloudWatch metrics for Duration
             cw_client = Config.get('CWClient')
 
-            from datetime import datetime, timedelta
+            from datetime import date, datetime, timedelta
             response = cw_client.get_metric_statistics(
                 Namespace='AWS/Lambda',
                 MetricName='Duration',
@@ -748,7 +741,7 @@ class LambdaCommon(Evaluator):
             # Get service quotas client
             sq_client = Config.get('ServiceQuotasClient')
             if not sq_client:
-                sq_client = boto3.client('service-quotas', config=self.bConfig)
+                sq_client = Config.get('ssBoto').client('service-quotas', region_name=Config.get('scan_region'), config=self.bConfig)
                 Config.set('ServiceQuotasClient', sq_client)
 
             # Check concurrent executions quota
@@ -762,7 +755,7 @@ class LambdaCommon(Evaluator):
 
                 # Get current usage from CloudWatch
                 cw_client = Config.get('CWClient')
-                from datetime import datetime, timedelta
+                from datetime import date, datetime, timedelta
 
                 response = cw_client.get_metric_statistics(
                     Namespace='AWS/Lambda',
@@ -800,7 +793,7 @@ class LambdaCommon(Evaluator):
         try:
             # Check for throttles in CloudWatch metrics
             cw_client = Config.get('CWClient')
-            from datetime import datetime, timedelta
+            from datetime import date, datetime, timedelta
 
             response = cw_client.get_metric_statistics(
                 Namespace='AWS/Lambda',

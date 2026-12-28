@@ -44,44 +44,6 @@ class CustomPage():
             pObj, pbObj = classObj
             pObj.recordItem(driver, name, results, inventoryInfo)
 
-    def resetOutput(self, service):
-        serv = service.lower()
-        prefix = 'CustomPage.'
-        for filename in os.listdir(_C.FORK_DIR):
-            if filename.startswith(prefix) and service.lower() in filename:
-                file_path = os.path.join(_C.FORK_DIR, filename)
-                if os.path.isfile(file_path):
-                    os.remove(file_path)
-                    _pr(f"Deleted: {file_path}")
-
-    def writeOutput(self, service):
-        """
-        Write CustomPage output for a specific service.
-
-        Note: COH (Cost Optimization Hub) is intentionally skipped here to prevent
-        duplicate data collection. COH will collect data once during buildPage()
-        after all services are scanned, ensuring single execution per scan.
-        """
-        # Check if CustomPage processing is disabled
-        if Config.get('disable_custom_pages', False):
-            return
-
-        ## TODO: save that particular service only
-        serv = service.lower()
-        for cname, classObj in self.Pages.items():
-            # Skip COH during writeOutput - it will collect data once during buildPage()
-            if cname == 'COH':
-                continue
-
-            pObj, pbObj = classObj
-            s = pObj.printInfo(serv)
-            if s == None:
-                return
-
-            filename = _C.FORK_DIR + '/CustomPage.' + cname + '.' + service + '.json'
-            with open(filename, "w") as f:
-                f.write(s)
-
     def buildPage(self):
         # Check if CustomPage processing is disabled
         if Config.get('disable_custom_pages', False):

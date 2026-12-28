@@ -20,6 +20,13 @@ class CustomObject():
         s = json.dumps(self.ResourcesStat)
         _pr(s)
             
+    def resetRecords(self):
+        for groups in self.ResourcesStat.values():
+            for record in groups.values():
+                record['total'] = 0
+                record['items'] = []
+                record['rules'] = {rule: [] for rule in record['rules']}
+
     def recordItem(self, driver, name, results, inventoryInfo):
         for serv, groups in self.ResourcesToTrack.items():
             if driver in groups:

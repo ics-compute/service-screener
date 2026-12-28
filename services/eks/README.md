@@ -82,7 +82,6 @@ Enhanced EKS service with 14 new checks across Security, Reliability, and Cost O
 - **Unit Tests**: 37 tests for Tier 1 checks (100% passing)
 - **Test Coverage**: 100% for Tier 1 checks
 - **Test Scenarios**: Pass, fail, and edge cases for each check
-- **Simulation Scripts**: Complete with creation and cleanup
 - **Note**: Tier 2 checks implemented but tests pending
 
 ### Files Modified/Created
@@ -93,9 +92,6 @@ Enhanced EKS service with 14 new checks across Security, Reliability, and Cost O
 
 **Created**:
 - `tests/test_eks_new_checks.py` - 37 comprehensive unit tests
-- `simulation/create_test_resources.sh` - Resource creation script
-- `simulation/cleanup_test_resources.sh` - Cleanup script
-- `simulation/README.md` - Usage instructions
 
 ### AWS API Permissions Required
 

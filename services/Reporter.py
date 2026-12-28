@@ -2,6 +2,7 @@ import os
 import json
 import re
 
+from frameworks.WAFS.guidance import finding_guidance
 from utils.Config import Config
 import utils.Config as cfg
 from utils.RemediationResolver import resolve as resolveRemediation
@@ -331,6 +332,8 @@ class Reporter:
             category = self._getConfigValue(check, 'category')
             if category:
                 self.cardSummary[check]['__categoryMain'] = category[0]
+                if category[0] == 'S':
+                    self.cardSummary[check]['securityGuidance'] = finding_guidance(service, check)
                 if len(category) > 1:
                     self.cardSummary[check]['__categorySub'] = category[1:]
 
@@ -350,6 +353,15 @@ class Reporter:
 
                 self.cardSummary[check]['__links'] = links
                 del self.cardSummary[check]['ref']
+
+            if category and category[0] == 'S':
+                guidance = self.cardSummary[check]['securityGuidance']
+                links = self.cardSummary[check].setdefault('__links', [])
+                for practice in guidance['practices']:
+                    links.append(f"<a href='{practice['url']}'>AWS Security Pillar {practice['id']}</a>")
+                if not guidance['practices']:
+                    links.append("<a href='https://docs.aws.amazon.com/wellarchitected/latest/framework/security.html'>"
+                                 "AWS Security Pillar mapping requires manual review</a>")
 
             resourceByRegion = {}
             for region, insts in self.summaryRegion[check].items():

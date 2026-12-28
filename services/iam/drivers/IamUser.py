@@ -30,6 +30,8 @@ class IamUser(IamCommon):
         xkey = "rootMfaActive" if self.user['user'] == "<root_account>" else "mfaActive"
         if self.user['mfa_active'] == 'false' and (self.user['user'] == "<root_account>" or self.user['password_enabled'] == 'true'):
             self.results[xkey] = [-1, 'Inactive']
+        elif self.user['mfa_active'] == 'true':
+            self.results[xkey] = [1, 'Active']
 
     def _checkConsoleLastAccess(self):
         key = ''
@@ -122,7 +124,7 @@ class IamUser(IamCommon):
         daysAccesskey = 0
         if user['user'] == '<root_account>':
             if user['access_key_1_active'] == 'false' and user['access_key_2_active'] == 'false':
-                pass
+                self.results['rootHasAccessKey'] = [1, 'No active root access keys']
             else:
                 self.results['rootHasAccessKey'] = [-1, '']
         else:

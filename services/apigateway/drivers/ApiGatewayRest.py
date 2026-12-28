@@ -1,4 +1,4 @@
-import boto3
+from utils.Config import Config
 import botocore
 import constants as _C
 import json
@@ -498,8 +498,7 @@ class ApiGatewayRest(Evaluator):
 
             # We need access to CloudWatch client - it should be passed from parent
             # For now, we'll create it here
-            import boto3
-            cloudwatch = boto3.client('cloudwatch')
+            cloudwatch = Config.get('ssBoto').client('cloudwatch', region_name=Config.get('scan_region'))
 
             # Check for alarms on API Gateway metrics
             alarms_found = False
@@ -644,8 +643,7 @@ class ApiGatewayRest(Evaluator):
         Verifies monitoring infrastructure exists for API performance tracking.
         """
         try:
-            import boto3
-            cloudwatch = boto3.client('cloudwatch')
+            cloudwatch = Config.get('ssBoto').client('cloudwatch', region_name=Config.get('scan_region'))
 
             api_name = self.api['name']
 

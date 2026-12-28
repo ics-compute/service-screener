@@ -31,14 +31,3 @@ Resources:
                 sts:ExternalId: !Ref ExternalID
       ManagedPolicyArns:
         - "arn:aws:iam::aws:policy/ReadOnlyAccess"
-      Policies:
-        - PolicyName: CloudFormationCreateStack
-          PolicyDocument:
-            Version: "2012-10-17"
-            Statement:
-              - Effect: Allow
-                Action: 'cloudformation:CreateStack'
-                Resource: '*'
-              - Effect: Allow
-                Action: 'cloudformation:DeleteStack'
-                Resource: 'arn:aws:cloudformation:*:*:stack/ssv2-*'

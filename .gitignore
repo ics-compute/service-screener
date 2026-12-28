@@ -1,6 +1,8 @@
 # Custom
 .DS_Store
 test*
+!/tests/
+!/tests/test_*.py
 crossAccounts.json
 output.zip
 __fork

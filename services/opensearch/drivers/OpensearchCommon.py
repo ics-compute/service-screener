@@ -11,6 +11,12 @@ from services.Evaluator import Evaluator
 class OpensearchCommon(Evaluator):
     NODES_LIMIT = 200
 
+    ## Policies accepted by Security Hub control OpenSearch.8
+    LATEST_TLS_POLICIES = (
+        'Policy-Min-TLS-1-2-PFS-2023-10',
+        'Policy-Min-TLS-1-2-RFC9151-FIPS-2024-08',
+    )
+
     def __init__(self, bConfig, domain, attr, osClient, cwClient):
         self.results = {}
         self.clientConfig = bConfig
@@ -101,29 +107,29 @@ class OpensearchCommon(Evaluator):
         if enabled:
             self.results["AvailabilityZones"] = [1, "Multi-AZ enabled"]
 
+    def _domainOption(self, name):
+        return self.attribute['DomainStatus'].get(name) or {}
+
+    def _setEnabled(self, rule, enabled):
+        self.results[rule] = [1, "Enabled"] if enabled else [-1, "Disabled"]
+
     def _checkServiceSoftwareVersion(self):
-        if 'DomainStatus' in self.attribute:
-            if 'ServiceSoftwareOptions' in self.attribute['DomainStatus']:
-                if 'UpdateAvailable' in self.attribute['DomainStatus']['ServiceSoftwareOptions']:
-                    self.results["ServiceSoftwareVersion"] = [-1, "Upgrade to latest version"]
+        available = self._domainOption('ServiceSoftwareOptions').get('UpdateAvailable')
+        if available is None:
+            return
+
+        self.results["ServiceSoftwareVersion"] = [-1, "Upgrade to latest version"] if available else [1, "Up to date"]
 
     def _checkEngineVersion(self):
         if self.engine_version != self.latest_version:
             self.results["EngineVersion"] = [-1, "Later Engine Versions Available"]
 
     def _checkFineGrainedAccessControl(self):
-        self.results["FineGrainedAccessControl"] = [-1, "Not enabled"]
-
-        if 'DomainStatus' in self.attribute:
-            if 'AdvancedSecurityOptions' in self.attribute['DomainStatus']:
-                if 'Enabled' in self.attribute['DomainStatus']['AdvancedSecurityOptions']:
-                    self.results["FineGrainedAccessControl"] = [1, "Enabled"]
+        self._setEnabled("FineGrainedAccessControl", self._domainOption('AdvancedSecurityOptions').get('Enabled'))
 
     def _checkDomainWithinVpc(self):
-        self.results["DomainWithinVPC"] = [-1, "Public"]
-        if "DomainStatus" in self.attribute:
-            if "VPCOptions" in self.attribute["DomainStatus"]:
-                self.results["DomainWithinVPC"] = [1, "Private"]
+        inVpc = self._domainOption('VPCOptions').get('VPCId')
+        self.results["DomainWithinVPC"] = [1, "Private"] if inVpc else [-1, "Public"]
 
     def _checkInstanceVersion(self):
         instance_type = self.cluster_config["InstanceType"]
@@ -154,46 +160,33 @@ class OpensearchCommon(Evaluator):
             self.results["TSeriesForProduction"] = [-1, instance_type]
 
     def _checkEncryptionAtRest(self):
-        self.results["EncyptionAtRest"] = [-1, "Disabled"]
-        if 'DomainStatus' in self.attribute:
-            if 'EncryptionAtRestOptions' in self.attribute['DomainStatus']:
-                if 'Enabled' in self.attribute['DomainStatus']['EncryptionAtRestOptions']:
-                    self.results["EncyptionAtRest"] = [1, "Enabled"]
+        self._setEnabled("EncyptionAtRest", self._domainOption('EncryptionAtRestOptions').get('Enabled'))
 
     def _checkNodeToNodeEncryption(self):
-        self.results["NodeToNodeEncryption"] = [-1, "Disabled"]
-        if 'DomainStatus' in self.attribute:
-            if 'NodeToNodeEncryptionOptions' in self.attribute['DomainStatus']:
-                if 'Enabled' in self.attribute['DomainStatus']['NodeToNodeEncryptionOptions']:
-                    self.results["NodeToNodeEncryption"] = [1, "Enabled"]
+        self._setEnabled("NodeToNodeEncryption", self._domainOption('NodeToNodeEncryptionOptions').get('Enabled'))
 
     def _checkTLSEnforced(self):
-        self.results["TLSEnforced"] = [-1, "Disabled"]
-        if 'DomainStatus' in self.attribute:
-            if 'DomainEndpointOptions' in self.attribute['DomainStatus']:
-                if 'EnforceHTTPS' in self.attribute['DomainStatus']['DomainEndpointOptions']:
-                    self.results["TLSEnforced"] = [1, "Enabled"]
+        options = self._domainOption('DomainEndpointOptions')
+        policy = options.get('TLSSecurityPolicy')
+
+        if not options.get('EnforceHTTPS'):
+            self.results["TLSEnforced"] = [-1, "HTTPS not enforced"]
+        elif policy not in self.LATEST_TLS_POLICIES:
+            self.results["TLSEnforced"] = [-1, "Outdated TLS policy: " + str(policy)]
+        else:
+            self.results["TLSEnforced"] = [1, policy]
+
+    def _isLogPublished(self, logType):
+        return (self._domainOption('LogPublishingOptions').get(logType) or {}).get('Enabled')
 
     def _checkSearchSlowLogs(self):
-        self.results["SearchSlowLogs"] = [-1, "Disabled"]
-        if 'DomainStatus' in self.attribute:
-            if 'LogPublishingOptions' in self.attribute['DomainStatus']:
-                if 'SEARCH_SLOW_LOGS' in self.attribute['DomainStatus']['LogPublishingOptions']:
-                    self.results["SearchSlowLogs"] = [1, "Enabled"]
+        self._setEnabled("SearchSlowLogs", self._isLogPublished('SEARCH_SLOW_LOGS'))
 
     def _checkApplicationLogs(self):
-        self.results["ApplicationLogs"] = [-1, "Disabled"]
-        if 'DomainStatus' in self.attribute:
-            if 'LogPublishingOptions' in self.attribute['DomainStatus']:
-                if 'ES_APPLICATION_LOGS' in self.attribute['DomainStatus']['LogPublishingOptions']:
-                    self.results["ApplicationLogs"] = [1, "Enabled"]
+        self._setEnabled("ApplicationLogs", self._isLogPublished('ES_APPLICATION_LOGS'))
 
     def _checkAuditLogs(self):
-        self.results["AuditLogs"] = [-1, "Disabled"]
-        if 'DomainStatus' in self.attribute:
-            if 'LogPublishingOptions' in self.attribute['DomainStatus']:
-                if 'AUDIT_LOGS' in self.attribute['DomainStatus']['LogPublishingOptions']:
-                    self.results["AuditLogs"] = [1, "Enabled"]
+        self._setEnabled("AuditLogs", self._isLogPublished('AUDIT_LOGS'))
 
     def _checkAutoTune(self):
         self.results["AutoTune"] = [-1, "Disabled"]

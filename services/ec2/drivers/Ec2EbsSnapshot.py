@@ -1,6 +1,8 @@
+import datetime
+import threading
+
 import boto3
 import botocore
-import datetime
 
 from utils.Config import Config
 from services.Service import Service
@@ -14,8 +16,24 @@ class Ec2EbsSnapshot(Evaluator):
         self.ec2Client = ec2Client
 
         self._resourceName = 'AllEC2Snapshots'
+        self._cache = {}
+        self._cacheLock = threading.Lock()
 
         self.init()
+
+    # Four checks read the same snapshot list, and three the same tier list.
+    def _cached(self, key, fetch):
+        with self._cacheLock:
+            if key not in self._cache:
+                self._cache[key] = fetch()
+            return self._cache[key]
+
+    def _ownSnapshots(self):
+        return self._cached('snapshots', lambda: self.ec2Client.describe_snapshots(OwnerIds=['self']))
+
+    def _snapshotTiers(self, snapshotIds):
+        return self._cached('tiers', lambda: self.ec2Client.describe_snapshot_tier_status(
+            Filters=[{'Name': 'snapshot-id', 'Values': snapshotIds}]))
 
     def _checkSnapshotPublic(self):
         snapshotData = self.ec2Client.describe_snapshots(
@@ -33,9 +51,7 @@ class Ec2EbsSnapshot(Evaluator):
         return
 
     def _checkDeletedVolumeSnapshotList(self):
-        snapshotData = self.ec2Client.describe_snapshots(
-            OwnerIds = ["self"],
-        )
+        snapshotData = self._ownSnapshots()
 
         deletedVolumeSnapshotList = []
         for snapshot in snapshotData['Snapshots']:
@@ -51,9 +67,7 @@ class Ec2EbsSnapshot(Evaluator):
         """Check if first snapshots in chains are archived"""
         try:
             # Get all snapshots owned by this account
-            snapshotData = self.ec2Client.describe_snapshots(
-                OwnerIds=["self"]
-            )
+            snapshotData = self._ownSnapshots()
 
             snapshots = snapshotData.get('Snapshots', [])
             if not snapshots:
@@ -64,14 +78,7 @@ class Ec2EbsSnapshot(Evaluator):
             snapshotIds = [s['SnapshotId'] for s in snapshots]
 
             # Get tier status for all snapshots
-            tierResp = self.ec2Client.describe_snapshot_tier_status(
-                Filters=[
-                    {
-                        'Name': 'snapshot-id',
-                        'Values': snapshotIds
-                    }
-                ]
-            )
+            tierResp = self._snapshotTiers(snapshotIds)
 
             # Create a map of snapshot tier status
             tierMap = {}
@@ -114,9 +121,7 @@ class Ec2EbsSnapshot(Evaluator):
         """Check if latest snapshots are archived"""
         try:
             # Get all snapshots owned by this account
-            snapshotData = self.ec2Client.describe_snapshots(
-                OwnerIds=["self"]
-            )
+            snapshotData = self._ownSnapshots()
 
             snapshots = snapshotData.get('Snapshots', [])
             if not snapshots:
@@ -125,14 +130,7 @@ class Ec2EbsSnapshot(Evaluator):
             snapshotIds = [s['SnapshotId'] for s in snapshots]
 
             # Get tier status for all snapshots
-            tierResp = self.ec2Client.describe_snapshot_tier_status(
-                Filters=[
-                    {
-                        'Name': 'snapshot-id',
-                        'Values': snapshotIds
-                    }
-                ]
-            )
+            tierResp = self._snapshotTiers(snapshotIds)
 
             # Create a map of snapshot tier status
             tierMap = {}
@@ -175,9 +173,7 @@ class Ec2EbsSnapshot(Evaluator):
         """Check if old compliance snapshots should be archived"""
         try:
             # Get all snapshots owned by this account
-            snapshotData = self.ec2Client.describe_snapshots(
-                OwnerIds=["self"]
-            )
+            snapshotData = self._ownSnapshots()
 
             snapshots = snapshotData.get('Snapshots', [])
             if not snapshots:
@@ -186,14 +182,7 @@ class Ec2EbsSnapshot(Evaluator):
             snapshotIds = [s['SnapshotId'] for s in snapshots]
 
             # Get tier status for all snapshots
-            tierResp = self.ec2Client.describe_snapshot_tier_status(
-                Filters=[
-                    {
-                        'Name': 'snapshot-id',
-                        'Values': snapshotIds
-                    }
-                ]
-            )
+            tierResp = self._snapshotTiers(snapshotIds)
 
             # Create a map of snapshot tier status
             tierMap = {}

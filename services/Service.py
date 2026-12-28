@@ -81,15 +81,18 @@ class Service:
         Config.set(self.RULESPREFIX, rules)
         
     def __del__(self):
+        if Config.get('recheck_evidence'):
+            return
         self.processChartData()
         timespent = round(time.time() - self.overallTimeStart, 3)
         print('\033[1;42mCOMPLETED\033[0m -- \x1b[4;30;47m' + self.__class__.__name__.upper() + '::'+self.region+'\x1b[0m (' + str(timespent) + 's)')
         
         items = Config.retrieveAllCache()
-        key = [k for k in items.keys() if 'AllScannedResources' in k]
+        key = [k for k in items if k.startswith('AllScannedResources.') and items[k]]
         f = open(_C.FORK_DIR + '/' + 'all.csv', 'a+')
         for ke in key:
             f.write('\r\n'.join(items[ke]) + '\r\n')
+            Config.set(ke, [])
         f.close()
             
         

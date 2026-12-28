@@ -85,10 +85,6 @@ class ServiceScreenerAutomationStack(Stack):
             actions=["iam:SetSecurityTokenServicePreferences", "sts:AssumeRole"]
         ))
         job_role_.add_managed_policy(iam.ManagedPolicy.from_aws_managed_policy_name("ReadOnlyAccess"))
-        job_role_.add_to_policy(iam.PolicyStatement(
-            resources=["*"],
-            actions=["cloudformation:CreateStack","cloudformation:DeleteStack"]
-        ))
         #Job Definition
         job_defn = batch.EcsJobDefinition(self, "JobDefn",
             container=batch.EcsFargateContainerDefinition(self, "ScreenerContainer",

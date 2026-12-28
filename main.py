@@ -7,24 +7,19 @@ import logging
 import sys
 import csv
 from datetime import datetime
-from sys import platform
 
-if platform == 'darwin':
-    from multiprocess import Pool
-else:
-    from multiprocessing import Pool
 
 import boto3
 
 from utils.Config import Config
 from utils.ArguParser import ArguParser
-from utils.CfnTrail import CfnTrail
 from utils.CrossAccountsValidator import CrossAccountsValidator
 from utils.SuppressionsManager import SuppressionsManager
 from utils.Tools import _info, _warn
 import constants as _C
 from utils.AwsRegionSelector import AwsRegionSelector
 from Screener import Screener
+from utils.ScanRunner import default_workers, scan_services
 from utils.CustomPage.CustomPage import CustomPage
 
 def setup_logging():
@@ -211,12 +206,10 @@ _cli_options = ArguParser.Load()
 log_filepath = setup_logging()
 
 debugFlag = _cli_options['debug']
-# feedbackFlag = _cli_options['feedback']
-# testmode = _cli_options['dev']
-testmode = _cli_options['ztestmode']
 filters = _cli_options['tags']
 crossAccounts = _cli_options['crossAccounts']
-workerCounts = _cli_options['workerCounts']
+workerCounts = int(_cli_options['workerCounts'] or default_workers())
+_cli_options['workerCounts'] = workerCounts
 beta = _cli_options['beta']
 suppress_file = _cli_options['suppress_file']
 sequential = _cli_options['sequential']
@@ -224,7 +217,6 @@ disable_custom_pages = _cli_options['disable_custom_pages']
 
 # print(crossAccounts)
 DEBUG = True if debugFlag in _C.CLI_TRUE_KEYWORD_ARRAY or debugFlag is True else False
-testmode = True if testmode in _C.CLI_TRUE_KEYWORD_ARRAY or testmode is True else False
 crossAccounts = True if crossAccounts in _C.CLI_TRUE_KEYWORD_ARRAY or crossAccounts is True else False
 beta = True if beta in _C.CLI_TRUE_KEYWORD_ARRAY or beta is True else False
 sequential = True if sequential in _C.CLI_TRUE_KEYWORD_ARRAY or sequential is True else False
@@ -264,7 +256,28 @@ if not profile == False:
     boto3args['profile_name'] = profile
     # boto3.setup_default_session(profile_name=profile)
 
+if _cli_options['others'] is not None:
+    try:
+        if not isinstance(json.loads(_cli_options['others']), dict):
+            raise ValueError('expected a JSON object')
+    except ValueError as exc:
+        sys.exit(f'Invalid --others: {exc}')
+
+# Parallel Regions make throttling more likely; let botocore retry it. A check
+# that gives up on a throttled call silently reports nothing.
+os.environ.setdefault('AWS_RETRY_MODE', 'standard')
+os.environ.setdefault('AWS_MAX_ATTEMPTS', '8')
 defaultBoto3 = boto3.Session(**boto3args)
+
+if _cli_options['recheck_security']:
+    from utils.SecurityRecheck import run_recheck
+    if crossAccounts or filters or suppress_file or _cli_options['others']:
+        sys.exit('--recheck-security uses the account and resources in one saved report. Select its credentials with --profile.')
+    try:
+        run_recheck(_cli_options['recheck_security'], defaultBoto3, _cli_options)
+    except (OSError, ValueError) as exc:
+        sys.exit(f'Security recheck failed: {exc}')
+    sys.exit(0)
 
 rolesCred = {}
 if crossAccounts == True:
@@ -291,10 +304,18 @@ for file in os.listdir(_C.ADMINLTE_DIR):
     if file.isnumeric() == True:
         shutil.rmtree(_C.ADMINLTE_DIR + '/' + file)
 
+# Clients, service discovery caches and custom-page data belong to one account.
+base_config = Config.retrieveAllCache().copy()
 acctLoop = 0
-CfnTrailObjs = []
 
 for acctId, cred in rolesCred.items():
+    if acctLoop:
+        from utils import Config as config_module
+        Config.init()
+        Config.retrieveAllCache().update(base_config)
+        config_module.dashboard.clear()
+        CustomPage.Pages.clear()
+        CustomPage.registrar.clear()
     acctLoop = acctLoop + 1
     flagSkipPromptForRegionConfirmation = True
     if acctLoop == 1:
@@ -343,8 +364,7 @@ for acctId, cred in rolesCred.items():
         regions = AwsRegionSelector.get_all_enabled_regions(flagSkipPromptForRegionConfirmation)
 
 
-    if acctLoop == 1:
-        Config.set('REGIONS_SELECTED', regions)
+    Config.set('REGIONS_SELECTED', regions)
 
     frameworks = []
     if len(_cli_options['frameworks']) > 0:
@@ -386,36 +406,13 @@ for acctId, cred in rolesCred.items():
                 listOfAccts.append(tacctId)
 
         Config.set('ListOfAccounts', listOfAccts)
+        # Every account's report offers the same dropdown.
+        base_config['ListOfAccounts'] = listOfAccts
 
     contexts = {}
     charts = {}
     serviceStat = {}
     # GLOBALRESOURCES = []
-
-    oo = Config.get('_AWS_OPTIONS')
-
-    ## Added mpeid to CFStack
-    mpeid = None
-    otherParams = _cli_options.get('others', None)
-    if otherParams is not None:
-        try:
-            oparams = json.loads(otherParams)
-            mpeInfo = oparams.get('mpe', None)
-            if mpeInfo is not None:
-                mpeid = mpeInfo.get('id', None)
-        except json.JSONDecodeError as e:
-            print("Unable to read --others parameters, invalid JSON format provided")
-            print(f"Error decoding JSON: {e}")
-            exit()
-
-    if testmode == False:
-        cfnAdditionalStr = None
-        if mpeid is not None:
-            cfnAdditionalStr = " --mpeid:{}".format(mpeid)
-        CfnTrailObj = CfnTrail()
-        CfnTrailObj.boto3init(cfnAdditionalStr)
-        CfnTrailObj.createStack()
-        CfnTrailObjs.append(CfnTrailObj)
 
     overallTimeStart = time.time()
     # os.chdir('__fork')
@@ -432,40 +429,10 @@ for acctId, cred in rolesCred.items():
     with open(directory + '/tail.txt', 'w') as fp:
         pass
 
-    special_services = {'iam', 's3'}
-    input_ranges = {}
-
-    ## Make IAM and S3 to be separate pool
-    if 'iam' in services:
-        input_ranges['iam'] = ('iam', regions, filters)
-
-    input_ranges.update({service: (service, regions, filters) for service in services if service not in special_services})
-
-    if 's3' in services:
-        input_ranges['s3'] = ('s3', regions, filters)
-
-    input_ranges = list(input_ranges.values())
-
-    if sequential:
-        # Run sequentially to avoid macOS hanging issues
-        for input_range in input_ranges:
-            Screener.scanByService(*input_range)
-    else:
-        # Run in parallel (default behavior)
-        pool = Pool(processes=int(workerCounts))
-        pool.starmap(Screener.scanByService, input_ranges)
-        pool.close()
-
-    # if testmode == False:
-        # CfnTrailObj.deleteStack()
+    scan_services(services, regions, filters, 1 if sequential else workerCounts)
 
     # Initialize CustomPage for cost optimization and other custom features
-    customPage = CustomPage()
-    _info(f"CustomPage initialized with pages: {customPage.getRegistrar()}")
-
-    # Reset CustomPage output for clean start
-    for service in services:
-        customPage.resetOutput(service)
+    customPage = None if disable_custom_pages else CustomPage()
 
     ## <TODO>
     ## parallel logic to be implement in Python
@@ -572,14 +539,6 @@ for acctId, cred in rolesCred.items():
 
 adminlteDir = _C.ADMINLTE_ROOT_DIR
 shutil.make_archive('output', 'zip', adminlteDir)
-
-cleanupFailed = False
-for CfnTrailObj in CfnTrailObjs:
-    if not CfnTrailObj.deleteStack():
-        cleanupFailed = True
-
-if cleanupFailed:
-    sys.exit("Service Screener output was generated, but one or more marker CloudFormation stacks could not be deleted.")
 
 print("Pages generated, download \033[1;42moutput.zip\033[0m to view")
 print("CloudShell user, you may use this path: \033[1;42m =====> \033[0m /tmp/service-screener-v2/output.zip \033[1;42m <===== \033[0m")

@@ -43,22 +43,6 @@ Added 4 new Tier 1 checks to improve coverage from 53% to 65%:
 python -m pytest tests/test_iam_new_checks.py -v
 ```
 
-### Simulation Testing
-```bash
-cd services/iam/simulation
-./create_test_resources.sh
-# Run Service Screener
-./cleanup_test_resources.sh
-```
-
-See `simulation/README.md` for detailed testing instructions.
-
-## Documentation
-
-- **Implementation Summary:** `.kiro/specs/service-review-iam/IMPLEMENTATION_SUMMARY.md`
-- **Best Practices Coverage:** `.kiro/specs/service-review-iam/BEST_PRACTICES_COVERAGE.md`
-- **Future Roadmap:** `.kiro/specs/service-review-iam/NEW_CHECKS_SUMMARY.md`
-
 ## Credits
 
 1. Original Author: KuetTai

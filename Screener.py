@@ -25,122 +25,23 @@ class Screener:
         pass
 
     @staticmethod
-    def scanByService(service, regions, filters):
-        _cli_options = Config.get('_SS_PARAMS', {})
-
-        _zeroCount = {
-            'resources': 0,
-            'rules': 0,
-            'exceptions': 0,
-            'timespent': 0
-        }
-
-        contexts = {}
-        charts = {}
-        time_start = time.time()
-
-        tempCount = 0
-        service = service.split('::')
-
-        _regions = ['GLOBAL'] if service[0] in Config.GLOBAL_SERVICES else regions
-
-        scannedKey = 'scanned_'+service[0]
-        globalKey = 'GLOBALRESOURCES_'+service[0]
-        Config.set(scannedKey, _zeroCount)
-
-        ## CustomPage Enhancement
-        cp = CustomPage()
-        cp.resetOutput(service[0])
-
-        for region in _regions:
-            reg = region
-            if region == 'GLOBAL':
-                reg = 'us-east-1'
-                # reg = regions[0]
-
-
-            CURRENT_REGION = reg
-            cw = Cloudwatch(reg)
-
-            ServiceClass = Screener.getServiceModuleDynamically(service[0])
-            serv = ServiceClass(reg)
-
-            ## Support --filters
-            if filters != []:
-                serv.setTags(filters)
-
-            if len(service) > 1 and service[1] != []:
-                serv.setRules(service[1])
-
-            if not service[0] in contexts:
-                contexts[service[0]] = {}
-
-            if not service[0] in charts:
-                charts[service[0]] = {}
-
-            Config.set('CWClient', cw.getClient())
-            try:
-                ## Enhancement 20240117 - Capture all scanned resources
-                classPrefix = Config.getDriversClassPrefix(service[0])
-                Config.set(classPrefix, reg)
-
-                resp = serv.advise()
-                arr = {}
-                info = {}
-                for identifier, obj in resp.items():
-                    arr[identifier] = obj['results']
-                    info[identifier] = obj['info']
-
-                contexts[service[0]][region] = arr
-                charts[service[0]][region] = serv.getChart()
-
-            except botocore.exceptions.ClientError as e:
-                contexts[service[0]][region] = {}
-                eCode = e.response['Error']['Code']
-                eMsg = e.response['Error']['Message']
-                print("Screener.py error: {}, {}".format(eCode, eMsg))
-                print("Screener.py isCrossAccounts: {}".format(_cli_options['crossAccounts']))
-                if eCode == 'InvalidClientTokenId' and _cli_options['crossAccounts'] == True:
-                    _warn('Impacted Region: [{}], Services: {}... Cross Account limitation, encounted errors: {}'.format(reg, service[0], e))
-
-            except botocore.exceptions.EndpointConnectionError as e:
-                contexts[service[0]][region] = {}
-                _warn("(Not showstopper: Service <{}> not available: {}".format(service[0], e))
-
-            tempCount += len(contexts[service[0]][region])
-            del serv
-
-            Config.set(classPrefix, None)
-
-
-        GLOBALRESOURCES = Config.get(globalKey, [])
-        if len(GLOBALRESOURCES) > 0:
-            garr = {}
-            ginfo = {}
-            for identifier, obj in GLOBALRESOURCES.items():
-                garr[identifier] = obj['results']
-                ginfo[identifier] = obj['info']
-
-            contexts[service[0]]['GLOBAL'] = arr
-
-        time_end = time.time()
-        scanned = Config.get(scannedKey)
-        # print(scannedKey)
-
-        scanned['timespent'] = time_end - time_start
-
-        with open(_C.FORK_DIR + '/' + service[0] + '.json', 'w') as f:
-            json.dump(contexts[service[0]], f)
-
-        with open(_C.FORK_DIR + '/' + service[0] + '.stat.json', 'w') as f:
-            json.dump(scanned, f)
-
-        ## write the charts data per region
-        with open(_C.FORK_DIR + '/' + service[0] + '.charts.json', 'w') as f:
-            json.dump(charts[service[0]], f)
-
-        cp.writeOutput(service[0].lower())
-
+    def scanRegion(service, region, filters=False, rules=None):
+        endpoint_region = 'us-east-1' if region == 'GLOBAL' else region
+        Config.set('scan_region', endpoint_region)
+        Config.set('CWClient', Cloudwatch(endpoint_region).getClient())
+        scanner = Screener.getServiceModuleDynamically(service)(endpoint_region)
+        prefix = Config.getDriversClassPrefix(service)
+        Config.set(prefix, endpoint_region)
+        try:
+            if filters:
+                scanner.setTags(filters)
+            if rules:
+                scanner.setRules(rules)
+            resources = scanner.advise()
+            return {key: obj['results'] for key, obj in resources.items()}, scanner.getChart()
+        finally:
+            del scanner
+            Config.set(prefix, None)
 
     @staticmethod
     def getServiceModuleDynamically(service):
@@ -323,6 +224,8 @@ class Screener:
 
         # Generate TA data for enhanced UI features
         Screener.generateTAData(htmlFolder)
+
+        apiResultArray['__metadata'] = {'accountId': stsInfo['Account'], 'regions': regions}
 
         # generate the full results in JSON format
         with open(htmlFolder + "/api-full.json", "w") as f:

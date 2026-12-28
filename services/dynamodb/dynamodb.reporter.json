@@ -386,7 +386,7 @@
 	"encryptionAtRest": {
 		"category": "S",
 		"^description": "Encryption at rest helps protect your data from unauthorized access by encrypting it when stored. DynamoDB supports encryption at rest using AWS KMS keys. You can choose between AWS owned keys (default), AWS managed keys, or customer managed keys based on your compliance requirements. Customer-managed KMS keys provide additional control and audit capabilities for sensitive data.",
-		"shortDesc": "Encryption at rest is not enabled or not using KMS",
+		"shortDesc": "Verify DynamoDB table encryption at rest",
 		"criticality": "H",
 		"downtime": 0,
 		"slowness": 0,
@@ -396,8 +396,8 @@
 			"[DynamoDB Encryption at Rest]<https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/EncryptionAtRest.html>",
 			"[Using AWS KMS with DynamoDB]<https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/encryption.tutorial.html>"
 		],
-		"remediation": "aws dynamodb update-table --table-name {ResourceName} --sse-specification Enabled=true,SSEType=KMS",
-		"remediation_risk": "medium",
+		"remediation": null,
+		"remediation_risk": null,
 		"remediation_doc": "https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/EncryptionAtRest.html"
 	},
 	"globalTableVersion": {

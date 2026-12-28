@@ -48,6 +48,8 @@ class AcmCommon(Evaluator):
             if not_after:
                 reason += f" (NotAfter: {not_after.strftime('%Y-%m-%d')})"
             self.results['acmCertExpired'] = [-1, reason]
+        elif status == 'ISSUED' and days is not None:
+            self.results['acmCertExpired'] = [1, f'Valid for {days} more days']
 
     def _checkCertExpiry30Days(self):
         """Check 1: Certificate expires within 30 days (and is not already expired)."""
@@ -65,6 +67,8 @@ class AcmCommon(Evaluator):
             self.results['acmCertExpiry30Days'] = [
                 -1, f"Expires in {days} day(s) ({date_str})"
             ]
+        elif status == 'ISSUED':
+            self.results['acmCertExpiry30Days'] = [1, f'Valid for {days} more days']
 
     def _checkRSAKeyLength(self):
         """Check 3: RSA-1024 keys are deprecated (Security Hub ACM.2)."""
@@ -73,6 +77,8 @@ class AcmCommon(Evaluator):
             self.results['acmRSAKeyLength'] = [
                 -1, f"Key algorithm: {key_algo} (deprecated; use RSA_2048+ or ECDSA)"
             ]
+        elif key_algo in ('RSA_2048', 'RSA_3072', 'RSA_4096', 'EC_prime256v1', 'EC_secp384r1', 'EC_secp521r1'):
+            self.results['acmRSAKeyLength'] = [1, key_algo]
 
     def _checkCertRenewalFailed(self):
         """Check 4: RenewalSummary.RenewalStatus == 'FAILED'."""
@@ -92,6 +98,8 @@ class AcmCommon(Evaluator):
             self.results['acmCertRevoked'] = [
                 -1, f"Revoked: {reason} at {when}"
             ]
+        elif self.cert.get('Status') == 'ISSUED':
+            self.results['acmCertRevoked'] = [1, 'Issued']
 
     # ------------------------------------------------------------------ #
     # Tier 2 — Operational best practice
@@ -188,6 +196,8 @@ class AcmCommon(Evaluator):
             self.results['acmWildcardCert'] = [
                 -1, f"Wildcard domain(s): {', '.join(wildcards)}"
             ]
+        elif domain_name and 'SubjectAlternativeNames' in self.cert:
+            self.results['acmWildcardCert'] = [1, 'No wildcard names']
 
     def _checkCertTransparencyDisabled(self):
         """Check 12: CT logging disabled on an AMAZON_ISSUED certificate."""
@@ -199,6 +209,8 @@ class AcmCommon(Evaluator):
             self.results['acmCertTransparencyDisabled'] = [
                 -1, "Certificate Transparency logging is disabled"
             ]
+        elif cert_type == 'AMAZON_ISSUED' and ct_pref == 'ENABLED':
+            self.results['acmCertTransparencyDisabled'] = [1, 'Enabled']
 
     def _checkImportedCertNoAutoRenewal(self):
         """Check 13: Imported cert within 90 days of expiry — no auto-renewal possible."""

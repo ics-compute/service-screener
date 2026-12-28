@@ -40,8 +40,7 @@ class CloudtrailAccount(Evaluator):
         leveraging CloudTrail logs
         """
         try:
-            import boto3
-            gdClient = boto3.client('guardduty')
+            gdClient = Config.get('ssBoto').client('guardduty', region_name=Config.get('scan_region'))
 
             # List all detectors in the region
             response = gdClient.list_detectors()
@@ -81,9 +80,8 @@ class CloudtrailAccount(Evaluator):
         security posture management and CloudTrail monitoring
         """
         try:
-            import boto3
             import botocore
-            shClient = boto3.client('securityhub')
+            shClient = Config.get('ssBoto').client('securityhub', region_name=Config.get('scan_region'))
 
             # Check if Security Hub is enabled
             try:
@@ -117,8 +115,7 @@ class CloudtrailAccount(Evaluator):
         managed policy attached, recommending least privilege access
         """
         try:
-            import boto3
-            iamClient = boto3.client('iam')
+            iamClient = Config.get('ssBoto').client('iam', region_name=Config.get('scan_region'))
 
             principalsWithFullAccess = []
             fullAccessPolicyArn = 'arn:aws:iam::aws:policy/AWSCloudTrail_FullAccess'
@@ -170,11 +167,10 @@ class CloudtrailAccount(Evaluator):
         multi-account logging in AWS Organizations
         """
         try:
-            import boto3
 
             # Check if account is in an organization
             try:
-                orgClient = boto3.client('organizations')
+                orgClient = Config.get('ssBoto').client('organizations', region_name=Config.get('scan_region'))
                 orgResponse = orgClient.describe_organization()
                 organization = orgResponse.get('Organization')
 
@@ -183,7 +179,7 @@ class CloudtrailAccount(Evaluator):
                     return
 
                 # Check if this is the management account
-                stsClient = boto3.client('sts')
+                stsClient = Config.get('ssBoto').client('sts', region_name=Config.get('scan_region'))
                 identity = stsClient.get_caller_identity()
                 currentAccountId = identity['Account']
                 managementAccountId = organization.get('MasterAccountId')

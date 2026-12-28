@@ -84,7 +84,7 @@ class Ec2(Service):
 
 
     def getWindowsVersion(self):
-        outdateWindowsVersion = Config.get('WindowsEOLVersion', None)
+        outdateWindowsVersion = Config.get('WindowsEolVersion', None)
         if outdateWindowsVersion != None:
             return outdateWindowsVersion
 
@@ -107,7 +107,8 @@ class Ec2(Service):
                     mCycle = prod['cycle']
                     mEOL = eolDate
 
-            arr[mCycle]['isLatest'] = True
+            if mCycle is not None:
+                arr[mCycle]['isLatest'] = True
 
         except requests.exceptions.RequestException as e:
             print("Unable to retrieve endoflife Windows Server information, using default value: 2012")
@@ -742,7 +743,8 @@ class Ec2(Service):
                     obj.run(self.__class__)
                     objs[f"SSM::{instanceData['InstanceId']}"] = obj.getInfo()
 
-        if self.getChartGenCost():
-            self.setChartData({"EC2 Instance Family Pricing": self.getChartGenCost()})
+        familyCost = self.getChartGenCost()
+        if familyCost:
+            self.setChartData({"EC2 Instance Family Pricing": familyCost})
 
         return objs

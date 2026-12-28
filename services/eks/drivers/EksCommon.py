@@ -68,19 +68,66 @@ class EksCommon(Evaluator):
         return versionList[0]
 
 
+    @staticmethod
+    def versionKey(version):
+        return tuple(int(part) for part in version.split('.'))
+
+    def getVersionStatuses(self):
+        """{version: STANDARD_SUPPORT | EXTENDED_SUPPORT | UNSUPPORTED}, or {} if EKS cannot say."""
+        statuses = Config.get('EKSVersionStatuses', None)
+        if statuses is not None:
+            return statuses
+
+        statuses = {}
+        params = {'includeAll': True}
+        try:
+            while True:
+                response = self.eksClient.describe_cluster_versions(**params)
+                for item in response.get('clusterVersions', []):
+                    if item.get('versionStatus'):
+                        statuses[item['clusterVersion']] = item['versionStatus']
+                if not response.get('nextToken'):
+                    break
+                params['nextToken'] = response['nextToken']
+        except (AttributeError, botocore.exceptions.BotoCoreError, botocore.exceptions.ClientError) as error:
+            print("Unable to read EKS version support status, estimating from addon versions: " + str(error))
+            statuses = {}
+
+        Config.set('EKSVersionStatuses', statuses)
+        return statuses
+
     def _checkClusterVersion(self):
         clusterVersion = self.clusterInfo.get('version')
 
+        statuses = self.getVersionStatuses()
+        if not statuses:
+            return self.estimateVersionSupport(clusterVersion)
+
+        status = statuses.get(clusterVersion)
+        if status is None:
+            return
+
+        latestVersion = max(statuses, key=self.versionKey)
+        info = "Current: " + clusterVersion + ", Latest: " + latestVersion
+
+        ## Security Hub EKS.2: extended support and unsupported versions both fail
+        if status != 'STANDARD_SUPPORT':
+            self.results['eksClusterVersionEol'] = [-1, info + " (" + status.replace('_', ' ').lower() + ")"]
+            self.results['eksClusterVersionUpdate'] = [0, "Covered by the end of standard support finding"]
+            return
+
+        self.results['eksClusterVersionEol'] = [1, info]
+        self.results['eksClusterVersionUpdate'] = [1 if clusterVersion == latestVersion else -1, info]
+
+    def estimateVersionSupport(self, clusterVersion):
         versionList = self.getVersions()
         newVersionCnt = self.getNewerVersionCnt(versionList, clusterVersion)
         latestVersion = self.getLatestVersion(versionList)
 
         if newVersionCnt >= 3:
             self.results['eksClusterVersionEol'] = [-1, "Current: " + clusterVersion + ", Latest: " + latestVersion]
-        elif newVersionCnt > 0 and newVersionCnt < 3:
+        elif newVersionCnt > 0:
             self.results['eksClusterVersionUpdate'] = [-1, "Current: " + clusterVersion + ", Latest: " + latestVersion]
-
-        return
 
     def clusterSGInboundRuleCheck(self, rule, sgID, accountId):
         if len(rule.get('UserIdGroupPairs')) == 0:
@@ -151,10 +198,9 @@ class EksCommon(Evaluator):
         return
 
     def _checkPublicClusterEndpoint(self):
-        if self.clusterInfo.get('resourcesVpcConfig').get('endpointPublicAccess'):
-            self.results['eksEndpointPublicAccess'] = [-1, 'Enabled']
-
-        return
+        public = self.clusterInfo['resourcesVpcConfig'].get('endpointPublicAccess')
+        if isinstance(public, bool):
+            self.results['eksEndpointPublicAccess'] = [-1 if public else 1, 'Enabled' if public else 'Disabled']
 
     def _checkPublicEndpointNoCidrRestriction(self):
         # If the public endpoint is enabled, it should be restricted to

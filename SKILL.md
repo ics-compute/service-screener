@@ -34,10 +34,15 @@ scripts/setup.sh, scripts/setup.ps1 one-time dependency setup — run before Ste
                                      doesn't exist yet
 ```
 
+For a remediation follow-up, use `--recheck-security <saved-api-full.json> --profile <profile>`.
+The baseline supplies the account, services and Regions. Read the adjacent `security-recheck.json`
+and report resolved, still-open, resource-not-found and unverified counts, including evidence for
+inconclusive checks. `security-recheck.csv` beside it holds the same rows for a spreadsheet.
+The `securityGuidance` field gives the review date and links to applicable AWS practices.
+
 ## Step 0 — Confirm credentials and scope before running anything
 
-This tool makes real read API calls (and briefly creates/deletes an empty CloudFormation marker
-stack `ssv2-xxxxxxxxxxxx` for audit-trail purposes) against a live AWS account. Before running:
+This tool reads live AWS account configuration. Before running:
 
 - Confirm which AWS profile/credentials to use (`aws sts get-caller-identity --profile <p>` is a
   cheap way to confirm the account/identity before scanning it). Never guess an account.
@@ -46,7 +51,7 @@ stack `ssv2-xxxxxxxxxxxx` for audit-trail purposes) against a live AWS account. 
   45-service set including the newer additions (accessanalyzer, appsync, athena, cloudformation,
   emr, inspector, securityhub, etc. — see `info.json` for the full per-service rule counts).
 - This needs read-only permissions across whatever services are scanned, plus
-  `cloudformation:CreateStack`/`DeleteStack` for the marker stack, plus `AWSCloudShellFullAccess`
+  `AWSCloudShellFullAccess`
   if the user runs it from CloudShell instead of locally. Cross-account scans additionally need
   `iam:SetSecurityTokenServicePreferences` and a deployed assume-role (see Step 3).
 - The generated report **must stay local and must never be hosted somewhere internet-accessible**
@@ -86,9 +91,6 @@ This creates `.venv` in the skill root and installs `requirements.txt` into it. 
 arguments and is idempotent — safe to re-run, it reuses an existing venv rather than recreating
 it. The tool is already in the skill folder, so the only thing this step needs to fetch is Python
 packages — there's no separate tool repo to clone first.
-
-The Lambda deprecated-runtime check is currently skipped in this layout ("Skipped runtime version
-check…" in the scan output is expected) — it's a known limitation, not a setup failure.
 
 Only needed once for the beta Cloudscape UI (`--beta 1`); skip if the user just wants the default
 AdminLTE report. Run from the skill root, each line separately rather than chaining with `&&`/`;`
@@ -143,8 +145,9 @@ Other flags to reach for based on what the user asks:
 | Suppress known/accepted findings | `--suppress_file ./suppressions.json` (see `docs/Suppressions.md`; on Windows a relative path like `.\suppressions.json` also works) |
 | Faster scan, skip TA/COH/aggregation | `--disable-custom-pages 1` |
 | Disable concurrency (debugging) | `--sequential 1` |
+| Change the number of parallel scan processes (default 4–8 by free memory; lower it on throttling) | `--workerCounts <n>` |
 | Well-Architected Tool workload sync | `--others "{\"WA\": {\"region\": \"...\", \"reportName\": \"...\", \"newMileStone\": 1}}"` |
-| Partner migration evaluation tag | `--others "{\"mpe\": {\"id\": \"...\"}}"` |
+| Recheck prior Security findings | `--recheck-security /path/to/api-full.json --profile <profile>` |
 
 `--others` takes a JSON string. On Linux/macOS wrap it in single quotes as shown in the README
 (`--others '{"WA": {...}}'`); `cmd.exe` and PowerShell don't treat single quotes as a string

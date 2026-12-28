@@ -17,7 +17,7 @@
 	},
 	"SSEWithKMS": {
 		"category": "S",
-		"^description": "You have not enabled server side encryption (SSE) with KMS on {$COUNT} buckets which automatically encrypts objects uploaded to the bucket. If this bucket contains non-publically-available data, and you are not implementing client-side encryption, please enable SSE with KMS.",
+		"^description": "The default encryption on {$COUNT} buckets uses S3-managed keys. Use SSE-KMS or DSSE-KMS where your key management requirements call for AWS KMS. This check evaluates the bucket default for new uploads.",
 		"shortDesc": "Enable SSE with KMS",
 		"criticality": "M",
 		"downtime": 0,
@@ -25,7 +25,7 @@
 		"additionalCost": 0,
 		"needFullTest": 0,
 		"ref": [
-			"[Protecting data with encryption]<https://docs.aws.amazon.com/AmazonS3/latest/userguide/UsingEncryption.html>"
+			"[Security Hub S3.17]<https://docs.aws.amazon.com/securityhub/latest/userguide/s3-controls.html#s3-17>"
 		],
 		"remediation": "aws s3api put-bucket-encryption --bucket {ResourceName} --server-side-encryption-configuration '{\"Rules\":[{\"ApplyServerSideEncryptionByDefault\":{\"SSEAlgorithm\":\"aws:kms\",\"KMSMasterKeyID\":\"alias/aws/s3\"},\"BucketKeyEnabled\":true}]}'",
 		"remediation_risk": "low",
@@ -360,8 +360,8 @@
 	},
 	"SSECBlocking": {
 		"category": "S",
-		"^description": "You have {$COUNT} buckets that do not block SSE-C (Server-Side Encryption with Customer-Provided Keys). AWS recommends using SSE-S3 or SSE-KMS instead of SSE-C due to operational complexity and key management risks. With SSE-C, customers must manage encryption keys themselves, and key loss means permanent data loss with no AWS recovery option. Blocking SSE-C through bucket policies and using AWS-managed encryption simplifies operations, reduces risk, and improves compliance posture.",
-		"shortDesc": "Block SSE-C Encryption",
+		"^description": "The bucket encryption setting permits SSE-C writes on {$COUNT} buckets. Confirm whether an application requires customer-provided keys. Set the blocked encryption type to SSE-C if it does not. Bucket policies can impose additional restrictions.",
+		"shortDesc": "Review the bucket SSE-C block setting",
 		"criticality": "M",
 		"downtime": 0,
 		"slowness": 0,
@@ -374,7 +374,7 @@
 		],
 		"remediation": null,
 		"remediation_risk": null,
-		"remediation_doc": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/serv-side-encryption.html"
+		"remediation_doc": "https://docs.aws.amazon.com/AmazonS3/latest/userguide/ServerSideEncryptionCustomerKeys.html"
 	},
 	"StorageLens": {
 		"category": "CO",

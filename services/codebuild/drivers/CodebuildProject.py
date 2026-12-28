@@ -61,6 +61,9 @@ class CodebuildProject(Evaluator):
         'aws/codebuild/amazonlinux2-x86_64-standard:1.0',
         'aws/codebuild/amazonlinux2-x86_64-standard:2.0',
         'aws/codebuild/amazonlinux2-x86_64-standard:3.0',
+        'aws/codebuild/amazonlinux2-aarch64-standard:1.0',
+        'aws/codebuild/amazonlinux-x86_64-standard:4.0',
+        'aws/codebuild/amazonlinux-aarch64-standard:2.0',
         'aws/codebuild/windows-base:1.0', 'aws/codebuild/windows-base:2.0',
     )
 

@@ -179,8 +179,8 @@ class OutputGenerator:
 
         # Now build Findings page (requires workItem.xlsx to exist)
         from utils.CustomPage.CustomPage import CustomPage
-        cp = CustomPage()
-        cp.buildFindingsPage()
+        if not Config.get('disable_custom_pages'):
+            CustomPage().buildFindingsPage()
 
         # Generate framework pages and add framework data to API
         if len(self.frameworks) > 0:
@@ -194,7 +194,7 @@ class OutputGenerator:
                     api_result_array[framework_key] = {
                         'metadata': o.framework.getMetaData(),
                         'summary': o.framework.generateGraphInformation(),
-                        'details': o.framework.generateMappingInformation()
+                        'details': o.fwDetail
                     }
                     _info(f"Added framework data for {framework} to API")
                 else:
