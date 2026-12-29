@@ -83,7 +83,4 @@ Update later:
 
 Next: confirm your AWS profile, then ask Kiro to run a scan, e.g.
   /aws-svc-screener scan ap-southeast-1 with profile <your-profile>
-
-Note: the Lambda deprecated-runtime check is currently skipped in this layout
-("Skipped runtime version check..." in the scan output is expected).
 EOF

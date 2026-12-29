@@ -1,6 +1,6 @@
 ---
 name: aws-svc-screener
-description: "Run the AWS Service Screener v2 tool (this skill folder is the tool's git repo) to audit an AWS account against the Well-Architected pillars (Security, Reliability, Operational Excellence, Performance Efficiency, Cost Optimization) and summarize the findings. Use whenever the user asks to run service screener, ssc, ssv2, scan an AWS account/environment, audit AWS best practices, check Well-Architected compliance, generate a Service Screener report, or review/interpret an existing api-full.json / api-raw.json / index.html report produced by this tool. Also trigger on requests to find security or cost findings across an AWS account, or to summarize/prioritize AWS misconfigurations. Not for the ICS Technical Document generator (ics-ps-technical-docs-generator), which documents an as-built environment rather than auditing it against best practices."
+description: "Run the AWS Service Screener v2 tool (this skill folder is the tool's git repo) to audit an AWS account against the Well-Architected pillars (Security, Reliability, Operational Excellence, Performance Efficiency, Cost Optimization) and summarize the findings. Use whenever the user asks to run service screener, ssc, ssv2, scan an AWS account/environment, audit AWS best practices, check Well-Architected compliance, generate a Service Screener report, or review/interpret an existing api-full.json / api-raw.json / index.html report produced by this tool, or to recheck whether earlier security findings have been fixed. Also trigger on requests to find security or cost findings across an AWS account, or to summarize/prioritize AWS misconfigurations. Not for the ICS Technical Document generator (ics-ps-technical-docs-generator), which documents an as-built environment rather than auditing it against best practices."
 ---
 
 # AWS Service Screener (aws-svc-screener)
@@ -34,11 +34,9 @@ scripts/setup.sh, scripts/setup.ps1 one-time dependency setup — run before Ste
                                      doesn't exist yet
 ```
 
-For a remediation follow-up, use `--recheck-security <saved-api-full.json> --profile <profile>`.
-The baseline supplies the account, services and Regions. Read the adjacent `security-recheck.json`
-and report resolved, still-open, resource-not-found and unverified counts, including evidence for
-inconclusive checks. `security-recheck.csv` beside it holds the same rows for a spreadsheet.
-The `securityGuidance` field gives the review date and links to applicable AWS practices.
+There are two kinds of run: a **scan** (Steps 0–4) and, after the user has fixed things, a
+**recheck** of the earlier security findings (Step 5). For a recheck, don't run a new scan first:
+it deletes the report the recheck needs.
 
 ## Step 0 — Confirm credentials and scope before running anything
 
@@ -46,14 +44,16 @@ This tool reads live AWS account configuration. Before running:
 
 - Confirm which AWS profile/credentials to use (`aws sts get-caller-identity --profile <p>` is a
   cheap way to confirm the account/identity before scanning it). Never guess an account.
-- Confirm region(s) and, if the user cares about scan time, which services. Default services list
-  (used when `--services` is omitted) covers 43 core services — `--services ALL` runs the full
-  45-service set including the newer additions (accessanalyzer, appsync, athena, cloudformation,
-  emr, inspector, securityhub, etc. — see `info.json` for the full per-service rule counts).
-- This needs read-only permissions across whatever services are scanned, plus
-  `AWSCloudShellFullAccess`
-  if the user runs it from CloudShell instead of locally. Cross-account scans additionally need
-  `iam:SetSecurityTokenServicePreferences` and a deployed assume-role (see Step 3).
+- Confirm region(s) and, if the user cares about scan time, which services. Omitting `--services`
+  and passing `--services ALL` do the same thing: all 44 supported services (see `info.json` for
+  per-service rule counts).
+- This needs read-only permissions across whatever services are scanned (`ReadOnlyAccess` covers
+  them), plus `AWSCloudShellFullAccess` if the user runs it from CloudShell instead of locally.
+  Cross-account scans additionally need `iam:SetSecurityTokenServicePreferences` and a deployed
+  assume-role (see Step 3). A scan no longer creates a CloudFormation stack, so
+  `cloudformation:CreateStack`/`DeleteStack` are not needed. The Well-Architected sync (`--others`
+  with `WA`) is different: it writes a workload and milestones to the account and needs
+  Well-Architected write permissions, so say so before using it.
 - The generated report **must stay local and must never be hosted somewhere internet-accessible**
   — it contains real resource IDs and configuration detail for the account. Don't upload it
   anywhere the user hasn't explicitly asked for.
@@ -134,22 +134,34 @@ cd .kiro\skills\aws-svc-screener   # or ~\.kiro\skills\aws-svc-screener
 python main.py --regions <region1,region2|ALL> --services <svc1,svc2|ALL> [--profile <name>]
 ```
 
+**Before every scan:** a scan deletes all earlier account folders under `adminlte/aws/` and
+replaces `output.zip`. If the user may want to recheck or compare later, first copy the account's
+`api-full.json` somewhere outside the skill folder (for example
+`~/ssc-baselines/<account_id>-<date>/api-full.json`). It holds real account detail, so keep it
+local and out of git.
+
+Services and regions are scanned in parallel. Watch for throttling errors in the output, and lower
+`--workerCounts` if they appear.
+
 Other flags to reach for based on what the user asks:
 
 | Need | Flag |
 |---|---|
 | Specific AWS CLI profile | `--profile <name>` |
-| Every supported service | `--services ALL` (or omit for the default subset) |
+| Every supported service | `--services ALL` (same as omitting `--services`) |
 | Filter resources by tag | `--tags env=prod%department=hr,coe` (`%` separates tag conditions, `,` separates OR'd values) |
 | New Cloudscape UI + content enrichment | `--beta 1` (enrichment makes outbound HTTPS calls to fetch public AWS guidance — flag this to the user since it leaves the account's read-only boundary) |
 | Suppress known/accepted findings | `--suppress_file ./suppressions.json` (see `docs/Suppressions.md`; on Windows a relative path like `.\suppressions.json` also works) |
 | Faster scan, skip TA/COH/aggregation | `--disable-custom-pages 1` |
-| Disable concurrency (debugging) | `--sequential 1` |
+| Disable concurrency (debugging; much slower) | `--sequential 1` |
 | Change the number of parallel scan processes (default 4–8 by free memory; lower it on throttling) | `--workerCounts <n>` |
 | Well-Architected Tool workload sync | `--others "{\"WA\": {\"region\": \"...\", \"reportName\": \"...\", \"newMileStone\": 1}}"` |
-| Recheck prior Security findings | `--recheck-security /path/to/api-full.json --profile <profile>` |
+| Recheck prior Security findings | `--recheck-security /path/to/api-full.json --profile <profile>` (see Step 5) |
 
-`--others` takes a JSON string. On Linux/macOS wrap it in single quotes as shown in the README
+`--others` takes a JSON string. Its only supported key is `WA`; a partner `mpe` ID is no longer
+recorded, so tell the user if they ask for one.
+
+Quoting: on Linux/macOS wrap it in single quotes as shown in the README
 (`--others '{"WA": {...}}'`); `cmd.exe` and PowerShell don't treat single quotes as a string
 delimiter the same way, so on Windows wrap it in double quotes and escape the inner double quotes
 with a backslash, as shown above — or build the JSON with a file and point at it if the escaping
@@ -157,7 +169,7 @@ gets unwieldy.
 
 Run it with `execute_bash` (or the background-process tool if the user wants to keep working while
 it scans — a full multi-region `ALL` services scan can take several minutes). Watch stdout: it also
-writes a timestamped copy to `logs/`.
+writes a timestamped `ssv2-*.log` copy to `logs/`.
 
 ### A note on how the user asks for this
 
@@ -230,3 +242,42 @@ If the user already has the `usecases/mcp` MCP server configured for this repo, 
 /`get_summary`/`get_wa_score` tools are a shortcut for querying a completed scan's cache instead of
 parsing `api-full.json` by hand — use it if available, otherwise the direct JSON read above works
 without any extra setup.
+
+## Step 5 — Recheck security findings after remediation
+
+Use this when the user asks whether findings are fixed, or what is still open. It re-reads AWS only
+for the services and Regions that had Security findings in the earlier report, and compares the
+same resources and checks. It does not build a new HTML report, and it does not delete anything.
+
+1. Get the earlier account's `api-full.json` (the copy saved before the last scan, or
+   `adminlte/aws/<account_id>/api-full.json` if no scan has run since).
+2. Confirm the profile resolves to the same account. The command stops if it doesn't.
+3. Run from the skill root with the venv active, after stating the command to the user:
+
+```
+python main.py --recheck-security <path>/api-full.json --profile <name>
+```
+
+`--regions`, `--services` and `--workerCounts` are optional; the first two narrow the recheck, and
+findings left out are reported as `unverified`. `--crossAccounts`, `--tags`, `--suppress_file` and
+`--others` are rejected. For multiple accounts, run it once per account report and profile.
+
+It writes `security-recheck.json` and `security-recheck.csv` beside the baseline, overwriting an
+earlier recheck there.
+
+| Status | Meaning |
+|---|---|
+| `resolved` | The resource passed, or the check ran cleanly on it and no longer reported the finding. |
+| `still_open` | The check failed again. |
+| `not_found` | The resource was no longer returned. Ask the user to confirm it was deleted. |
+| `unverified` | Neither result could be proven; the evidence column says why. Never report these as fixed. |
+
+Report the four counts, then the still-open and unverified items with their evidence.
+
+- Only Security findings are rechecked, and only those in the baseline. Newly introduced problems
+  need a full scan.
+- A baseline from an older screener version can show `dynamodb.encryptionAtRest` and
+  `s3.ServerSideEncrypted` as `resolved` with no change in the account: those rules were corrected.
+  The evidence reads `Encrypted by default`. Don't count them as remediation work.
+- Each JSON row has a `guidance` field linking the related AWS Security Pillar practices. A match
+  is a pointer to reading, not proof of compliance.

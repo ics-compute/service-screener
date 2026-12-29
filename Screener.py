@@ -73,7 +73,8 @@ class Screener:
         try:
             ServiceClass = getattr(importlib.import_module(module), className)
         except:
-            print(className + ' class not found, using default pageBuilder')
+            # print(className + ' class not found, using default pageBuilder')
+            pass
 
         # print(module, className)
         # print(ServiceClass)
